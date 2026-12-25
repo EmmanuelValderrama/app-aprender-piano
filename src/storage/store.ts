@@ -1,0 +1,162 @@
+import type { Source } from '../input/input'
+import type { Naming } from '../input/notes'
+
+export type KeyboardView = 'touch' | 'guide' | 'hidden'
+export type Settings = {
+  ready: boolean
+  source: Source
+  a4: number
+  naming: Naming
+  keyboard: KeyboardView
+  metronome: boolean
+  /** Retraso del dispositivo en modo ritmo, en segundos. */
+  latency: number
+  speed: number
+}
+export type Score = { accuracy: number; at: number }
+export type Progress = { scores: Record<string, Score>; days: string[]; resetAt: number }
+
+const DEFAULTS: Settings = {
+  ready: false,
+  source: 'screen',
+  a4: 440,
+  naming: 'do',
+  keyboard: 'touch',
+  metronome: true,
+  latency: 0,
+  speed: 1,
+}
+const SETTINGS_KEY = 'piano-ajustes'
+const PROGRESS_KEY = 'piano-progreso'
+
+function read(key: string): unknown {
+  try {
+    return JSON.parse(localStorage.getItem(key) ?? 'null')
+  } catch {
+    return null
+  }
+}
+function write(key: string, value: unknown) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value))
+  } catch {
+    // Sin almacenamiento la app funciona, pero no recuerda.
+  }
+}
+
+/** Acepta solo datos con la forma esperada: pueden venir de un texto pegado. */
+export function cleanProgress(value: unknown): Progress {
+  const input = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>
+  const resetAt = Number(input.resetAt) || 0
+  const scores: Progress['scores'] = {}
+  for (const [id, raw] of Object.entries((input.scores as object) ?? {})) {
+    const accuracy = Number(raw?.accuracy)
+    const at = Number(raw?.at)
+    if (/^[a-z0-9-]{1,40}$/.test(id) && accuracy >= 0 && accuracy <= 100 && at > resetAt) {
+      scores[id] = { accuracy: Math.round(accuracy), at }
+    }
+  }
+  const days = Array.isArray(input.days) ? input.days.filter((d) => /^\d{4}-\d\d-\d\d$/.test(d)) : []
+  return { scores, days: [...new Set<string>(days)].sort().slice(-400), resetAt }
+}
+
+/** Une dos copias quedándose con la mejor marca. Un borrado más reciente gana. */
+export function mergeProgress(a: Progress, b: Progress): Progress {
+  const resetAt = Math.max(a.resetAt, b.resetAt)
+  const scores: Progress['scores'] = {}
+  for (const [id, score] of [...Object.entries(a.scores), ...Object.entries(b.scores)]) {
+    if (score.at > resetAt && !(scores[id]?.accuracy >= score.accuracy)) scores[id] = score
+  }
+  const days = [a, b].filter((p) => p.resetAt === resetAt).flatMap((p) => p.days)
+  return cleanProgress({ scores, days, resetAt })
+}
+
+export const dayKey = (date = new Date()) =>
+  `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
+
+/** Días seguidos practicando; hoy aún puede faltar sin romper la racha. */
+export function streak(days: string[], today = new Date()) {
+  const set = new Set(days)
+  const day = new Date(today.getFullYear(), today.getMonth(), today.getDate())
+  if (!set.has(dayKey(day))) day.setDate(day.getDate() - 1)
+  let length = 0
+  while (set.has(dayKey(day))) {
+    length++
+    day.setDate(day.getDate() - 1)
+  }
+  return length
+}
+
+export const settings: Settings = { ...DEFAULTS, ...(read(SETTINGS_KEY) as Partial<Settings> | null) }
+export let progress: Progress = cleanProgress(read(PROGRESS_KEY))
+
+export function saveSettings(change: Partial<Settings>) {
+  Object.assign(settings, change)
+  write(SETTINGS_KEY, settings)
+}
+
+export function recordScore(id: string, accuracy: number) {
+  const fresh: Progress = { scores: { [id]: { accuracy, at: Date.now() } }, days: [dayKey()], resetAt: progress.resetAt }
+  setProgress(mergeProgress(progress, fresh))
+}
+export const restoreProgress = (value: unknown) => setProgress(mergeProgress(progress, cleanProgress(value)))
+export const clearProgress = () => setProgress({ scores: {}, days: [], resetAt: Date.now() })
+
+function setProgress(next: Progress) {
+  progress = next
+  write(PROGRESS_KEY, progress)
+  void push()
+}
+
+// Publicada como artefacto de Claude, el progreso también se guarda en la
+// cuenta de quien la usa. En cualquier otro sitio se queda en el dispositivo.
+type Doc = {
+  get: () => Promise<{ exists: boolean; data: () => unknown }>
+  set: (value: unknown) => Promise<void>
+}
+type Claude = { use: (name: string) => Promise<any> }
+declare global {
+  interface Window {
+    claude?: Claude
+  }
+}
+let cloud: Doc | null = null
+let pushing = false
+let dirty = false
+
+export async function connectCloud(onChange: () => void) {
+  try {
+    const [db, user] = await Promise.all([window.claude?.use('db'), window.claude?.use('user')])
+    const id = await user?.id()
+    if (!db || !id) return
+    const doc: Doc = db.doc(`data/users/${id}/progreso`)
+    const snapshot = await doc.get()
+    const stored = cleanProgress(snapshot.exists ? snapshot.data() : null)
+    const merged = mergeProgress(progress, stored)
+    cloud = doc
+    const changed = JSON.stringify(merged) !== JSON.stringify(progress)
+    progress = merged
+    write(PROGRESS_KEY, progress)
+    if (JSON.stringify(merged) !== JSON.stringify(stored)) void push()
+    if (changed) onChange()
+  } catch (error) {
+    console.warn('El progreso solo se guarda en este dispositivo.', error)
+  }
+}
+
+async function push() {
+  if (!cloud) return
+  dirty = true
+  if (pushing) return
+  pushing = true
+  try {
+    while (dirty) {
+      dirty = false
+      await cloud.set(JSON.parse(JSON.stringify(progress)))
+    }
+  } catch (error) {
+    console.warn('No se pudo guardar el progreso en la cuenta.', error)
+  } finally {
+    pushing = false
+  }
+}

@@ -1,4 +1,4 @@
-import { type Microphone, openMicrophone } from '../input/microphone'
+import { describeMicrophoneError, type Microphone, openMicrophone } from '../input/microphone'
 import { type DetectedNote, type Frame, NoteDetector } from '../input/note-detector'
 import { fullName, noteName, octave } from '../input/notes'
 import { createKeyboard } from './keyboard'
@@ -38,17 +38,6 @@ function showError(message: string | null) {
   $('error').hidden = !message
 }
 
-function describeError(error: unknown) {
-  if (error instanceof DOMException) {
-    if (error.name === 'NotAllowedError') {
-      return 'No hay permiso para usar el micrófono. Actívalo en los ajustes del navegador para esta página y vuelve a intentarlo.'
-    }
-    if (error.name === 'NotFoundError') return 'No se encontró ningún micrófono en este dispositivo.'
-    if (error.name === 'NotReadableError') return 'Otra app está usando el micrófono. Ciérrala y vuelve a intentarlo.'
-  }
-  return `No se pudo encender el micrófono. ${error instanceof Error ? error.message : ''}`
-}
-
 function createDetector() {
   if (!microphone) return
   detector = new NoteDetector({
@@ -66,7 +55,7 @@ async function start() {
   try {
     microphone = await openMicrophone(handleSamples, () => stop('El micrófono se desconectó.'))
   } catch (error) {
-    showError(describeError(error))
+    showError(describeMicrophoneError(error))
     return
   } finally {
     button.disabled = false

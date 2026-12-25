@@ -1,3 +1,5 @@
+import workletCode from './capture-worklet.js?raw'
+
 export type Microphone = {
   context: AudioContext
   settings: MediaTrackSettings
@@ -21,11 +23,9 @@ export async function openMicrophone(
       audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
     })
     await resumed
-    await context.audioWorklet.addModule(`${import.meta.env.BASE_URL}capture-worklet.js`)
 
     const source = context.createMediaStreamSource(stream)
-    const capture = new AudioWorkletNode(context, 'capture', { channelCount: 1, channelCountMode: 'explicit' })
-    capture.port.onmessage = ({ data }) => onSamples(data.samples, data.frame)
+    const capture = await createCapture(context, onSamples)
     // La salida es silencio; conectarla hace que el navegador procese el nodo.
     source.connect(capture).connect(context.destination)
   } catch (error) {
@@ -45,4 +45,41 @@ export async function openMicrophone(
       await context.close()
     },
   }
+}
+
+/** Prefiere AudioWorklet; donde la página no puede cargarlo usa el nodo antiguo. */
+async function createCapture(
+  context: AudioContext,
+  onSamples: (samples: Float32Array, frame: number) => void,
+): Promise<AudioNode> {
+  const url = URL.createObjectURL(new Blob([workletCode], { type: 'text/javascript' }))
+  try {
+    await context.audioWorklet.addModule(url)
+    const node = new AudioWorkletNode(context, 'capture', { channelCount: 1, channelCountMode: 'explicit' })
+    node.port.onmessage = ({ data }) => onSamples(data.samples, data.frame)
+    return node
+  } catch {
+    const node = context.createScriptProcessor(512, 1, 1)
+    let frame: number | null = null
+    node.onaudioprocess = ({ inputBuffer }) => {
+      const samples = inputBuffer.getChannelData(0).slice()
+      frame ??= Math.round(context.currentTime * context.sampleRate) - samples.length
+      onSamples(samples, frame)
+      frame += samples.length
+    }
+    return node
+  } finally {
+    URL.revokeObjectURL(url)
+  }
+}
+
+export function describeMicrophoneError(error: unknown) {
+  if (error instanceof DOMException) {
+    if (error.name === 'NotAllowedError') {
+      return 'No hay permiso para usar el micrófono. Si acabas de darlo, inténtalo otra vez. Si no, actívalo en los ajustes del navegador para esta página.'
+    }
+    if (error.name === 'NotFoundError') return 'No se encontró ningún micrófono en este dispositivo.'
+    if (error.name === 'NotReadableError') return 'Otra app está usando el micrófono. Ciérrala y vuelve a intentarlo.'
+  }
+  return `No se pudo encender el micrófono. ${error instanceof Error ? error.message : ''}`
 }

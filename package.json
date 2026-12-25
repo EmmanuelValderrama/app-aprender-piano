@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite --host",
     "build": "tsc && vite build",
+    "build:artifact": "tsc && vite build --mode artifact",
     "preview": "vite preview --host",
     "test": "vitest run"
   },

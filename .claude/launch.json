@@ -1,0 +1,6 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    { "name": "artefacto", "runtimeExecutable": "npx", "runtimeArgs": ["vite", "preview", "--mode", "artifact", "--outDir", "dist-artifact", "--port", "4180", "--strictPort"], "port": 4180 }
+  ]
+}

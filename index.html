@@ -2,60 +2,18 @@
 <html lang="es">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <title>Prueba del micrófono</title>
-    <link rel="icon" href="data:," />
-    <link rel="stylesheet" href="/src/lab/style.css" />
+    <title>Teclas</title>
+    <meta name="claude:search" content="App en español para aprender a tocar el piano desde cero. Muestra notas que caen sobre un teclado, escucha por micrófono, MIDI o teclado en pantalla y espera a que se toque la nota correcta. Tiene 10 lecciones, 5 canciones y modo ritmo, sobre fondo amarillo con teclas blancas y negras. Parecida a un tutor de piano o a un juego de notas que caen." />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#ffcf33" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="icon" href="./icon.svg" />
+    <link rel="apple-touch-icon" href="./icon-192.png" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Lexend:wght@400;800&display=swap" />
   </head>
   <body>
-    <header>
-      <h1>Prueba del micrófono</h1>
-      <label class="tuning">La = <input id="a4" type="number" inputmode="numeric" min="400" max="480" value="440" /> Hz</label>
-      <button id="stop" hidden>Apagar micrófono</button>
-    </header>
-
-    <main>
-      <section id="intro">
-        <p class="lead">Coloca el dispositivo en el atril y toca una nota.</p>
-        <p>La app te dirá cuál oyó. El audio se analiza aquí mismo y no se envía a ningún sitio.</p>
-        <button id="start" class="primary">Encender micrófono</button>
-      </section>
-
-      <section id="listening" hidden>
-        <div class="stage">
-          <p id="prompt" class="prompt" aria-live="polite">Toca una nota</p>
-          <p id="note" class="note" aria-live="polite">–</p>
-          <p id="verdict" class="verdict" aria-live="polite"></p>
-        </div>
-
-        <dl class="readings">
-          <div><dt>Confianza</dt><dd id="confidence">–</dd></div>
-          <div><dt>Afinación</dt><dd id="cents">–</dd></div>
-          <div><dt>Latencia</dt><dd id="latency">–</dd></div>
-          <div><dt>Volumen</dt><dd><span class="meter"><span id="level"></span><i id="gate"></i></span></dd></div>
-        </dl>
-
-        <div id="free" class="controls">
-          <button id="begin" class="primary">Hacer la prueba de 37 notas</button>
-          <label><input id="record" type="checkbox" /> Guardar una grabación en este dispositivo</label>
-        </div>
-        <div id="testing" class="controls" hidden>
-          <span id="progress"></span>
-          <button id="undo">Me equivoqué yo</button>
-          <button id="missed">No la detecta</button>
-          <button id="finish">Terminar</button>
-        </div>
-      </section>
-
-      <section id="results" hidden></section>
-      <p id="error" class="error" role="alert" hidden></p>
-    </main>
-
-    <div id="keyboard" class="keyboard" aria-hidden="true"></div>
-    <details>
-      <summary>Datos del dispositivo</summary>
-      <pre id="device">Enciende el micrófono para verlos.</pre>
-    </details>
-    <script type="module" src="/src/lab/main.ts"></script>
+    <div id="app"></div>
+    <script type="module" src="/src/app/main.ts"></script>
   </body>
 </html>

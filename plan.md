@@ -154,6 +154,8 @@ JSON propio y sencillo; más adelante, un conversor desde MIDI o MusicXML.
 
 ## 7. Tecnología propuesta
 
+**Lo construido difiere en parte:** se hizo con TypeScript sin React, Zustand ni Dexie, porque la interfaz son pocas pantallas y un canvas. El piano se sintetiza en vez de usar muestras, el progreso va en `localStorage` (y en la cuenta, dentro del artefacto) y el service worker es propio.
+
 | Área | Elección | Motivo |
 |---|---|---|
 | Base | React + TypeScript + Vite | Conocido, rápido, con mucho soporte |
@@ -196,29 +198,30 @@ El motor (`engine/`) no depende de la interfaz ni del audio, así que puede prob
 
 ### Fase 1: una canción jugable
 
-- [ ] Proyecto base y despliegue con HTTPS.
-- [ ] `NoteEvent` con micrófono y teclado en pantalla.
-- [ ] Motor en modo espera, con pruebas.
-- [ ] Notas que caen y respuesta visual.
+- [x] Proyecto base y despliegue con HTTPS (artefacto de Claude).
+- [x] `NoteEvent` con micrófono y teclado en pantalla.
+- [x] Motor en modo espera, con pruebas.
+- [x] Notas que caen y respuesta visual.
 
 **Lista cuando:** se puede completar una canción en una tablet usando un piano real.
 
 ### Fase 2: MVP
 
-- [ ] Primera vez, permisos y calibración.
-- [ ] 10 lecciones y 5 canciones.
-- [ ] Resultados y progreso guardado.
-- [ ] Entrada MIDI.
-- [ ] PWA sin conexión, Wake Lock y manejo de interrupciones.
-- [ ] Adaptación a teléfono.
+- [x] Primera vez, permisos y calibración.
+- [x] 10 lecciones y 5 canciones.
+- [x] Resultados y progreso guardado.
+- [x] Entrada MIDI.
+- [x] PWA sin conexión, Wake Lock y manejo de interrupciones.
+- [x] Adaptación a teléfono.
 
 **Lista cuando:** 3 a 5 principiantes completan la primera lección sin ayuda.
 
 ### Fase 3: ritmo y acordes
 
-- [ ] Calibración de latencia, metrónomo y modo ritmo.
+- [x] Calibración de latencia, metrónomo y modo ritmo.
 - [ ] Acordes de 2 y 3 notas por micrófono.
-- [ ] Manos separadas y bucles.
+- [x] Bucles: repetir un tramo de compases.
+- [ ] Manos separadas.
 
 ### Fase 4: crecimiento
 
@@ -248,4 +251,4 @@ El motor (`engine/`) no depende de la interfaz ni del audio, así que puede prob
 
 ## 11. Siguiente paso
 
-Terminar la Fase 0: hacer la prueba de 37 notas con un piano real en una tablet y un teléfono (instrucciones en `README.md`).
+El MVP está construido, pero solo se ha probado con sonido sintetizado. Falta tocarlo con un piano real en una tablet y un teléfono (prueba de 37 notas, en `README.md`) y verlo usar a 3 a 5 principiantes.
