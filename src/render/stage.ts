@@ -17,7 +17,7 @@ export type Scene = {
   pulse: number
 }
 
-const COLORS = ['stage', 'lane', 'line', 'ink', 'right', 'left', 'ok', 'wrong', 'white', 'black', 'edge'] as const
+const COLORS = ['stage', 'lane', 'line', 'ink', 'soft', 'right', 'right-ink', 'left', 'left-ink', 'ok', 'ok-ink', 'wrong', 'white', 'black', 'edge'] as const
 type Palette = Record<(typeof COLORS)[number], string>
 
 /** Dibuja las notas que caen y el teclado, y convierte toques en teclas. */
@@ -152,7 +152,7 @@ export class Stage {
       ctx.strokeStyle = c.ink
       ctx.stroke()
     }
-    ctx.fillStyle = '#fff'
+    ctx.fillStyle = state === 'played' ? c['ok-ink'] : note.hand === 'R' ? c['right-ink'] : c['left-ink']
     ctx.textAlign = 'center'
     ctx.textBaseline = 'middle'
     const middle = x + wide / 2
@@ -185,7 +185,7 @@ export class Stage {
           pressed === 'ok' ? c.ok : pressed === 'wrong' ? c.wrong : pressed ? c.edge : key.black ? c.black : c.white
         ctx.fill()
         if (key.black && !pressed) {
-          ctx.fillStyle = 'rgba(255,255,255,.16)'
+          ctx.fillStyle = 'rgba(251,249,255,.16)'
           ctx.fillRect(key.x + 3, top, 2, h - 9)
         } else if (!pressed) {
           ctx.fillStyle = c.edge
@@ -195,7 +195,7 @@ export class Stage {
         ctx.textAlign = 'center'
         ctx.textBaseline = 'middle'
         if (pressed === 'ok' || pressed === 'wrong') {
-          ctx.fillStyle = '#fff'
+          ctx.fillStyle = pressed === 'ok' ? c['ok-ink'] : c.white
           ctx.font = `800 ${Math.min(26, key.width * 0.55)}px Lexend, sans-serif`
           ctx.fillText(pressed === 'ok' ? '✓' : '✕', middle, top + h * 0.45)
         } else if (target) {
@@ -206,7 +206,7 @@ export class Stage {
           ctx.fill()
         }
         if (key.black) continue
-        const text = pressed === 'ok' || pressed === 'wrong' ? '#fff' : '#17150f'
+        const text = pressed === 'ok' ? c['ok-ink'] : pressed === 'wrong' ? c.white : c.black
         ctx.fillStyle = text
         ctx.font = `400 ${Math.max(11, Math.min(15, key.width * 0.32))}px Lexend, sans-serif`
         ctx.fillText(label(key.midi, scene.naming), middle, top + h - 20)
@@ -217,7 +217,7 @@ export class Stage {
     for (const key of this.rects) {
       const hint = scene.hints.get(key.midi)
       if (!hint || key.width < 14 || scene.pressed.has(key.midi)) continue
-      ctx.fillStyle = key.black ? '#fff' : '#6b6452'
+      ctx.fillStyle = key.black ? c.white : c.soft
       ctx.fillText(hint, key.x + key.width / 2, top + (key.black ? 14 : height * 0.62 + 2))
     }
   }

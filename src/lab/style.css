@@ -1,11 +1,12 @@
 :root {
-  --paper: #f3f5f2;
-  --ink: #17211d;
-  --soft: #55625c;
-  --line: #c8d0cb;
-  --good: #11694a;
-  --bad: #a83222;
-  --target: #f0b429;
+  --paper: #fbf9ff;
+  --ink: #000807;
+  --soft: #66666e;
+  --line: #dcd9e8;
+  --good: #61e786;
+  --good-text: #157534;
+  --bad: #b82545;
+  --target: #9792e3;
   color: var(--ink);
   background: var(--paper);
   font: 1.0625rem/1.45 system-ui, sans-serif;
@@ -37,7 +38,7 @@ button.primary { background: var(--ink); color: var(--paper); }
 :focus-visible { outline: 3px solid var(--target); outline-offset: 2px; }
 input[type='number'] {
   width: 5rem; min-height: 48px; font: inherit; text-align: center;
-  color: inherit; background: #fff; border: 1px solid var(--soft); border-radius: 8px;
+  color: inherit; background: var(--paper); border: 1px solid var(--soft); border-radius: 8px;
 }
 input[type='checkbox'] { width: 1.4rem; height: 1.4rem; vertical-align: middle; accent-color: var(--ink); }
 
@@ -47,7 +48,7 @@ input[type='checkbox'] { width: 1.4rem; height: 1.4rem; vertical-align: middle; 
 .note { font-size: clamp(5rem, 24vmin, 12rem); line-height: 1.1; font-weight: 750; letter-spacing: -0.03em; }
 .note small { font-size: 0.4em; font-weight: 500; letter-spacing: 0; color: var(--soft); }
 .verdict { min-height: 1.45em; font-size: 1.25rem; font-weight: 650; }
-.good { color: var(--good); }
+.good { color: var(--good-text); }
 .bad, .error { color: var(--bad); }
 
 .readings { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1rem; margin: 1rem 0; }
@@ -61,7 +62,7 @@ dd { margin: 0; font-size: 1.25rem; font-weight: 650; font-variant-numeric: tabu
 .controls label { min-height: 48px; display: flex; align-items: center; gap: 0.6rem; }
 
 .keyboard { position: relative; height: clamp(90px, 20vh, 170px); flex: none; }
-.key { position: absolute; top: 0; height: 100%; background: #fff; border: 1px solid var(--soft); border-radius: 0 0 5px 5px; }
+.key { position: absolute; top: 0; height: 100%; background: var(--paper); border: 1px solid var(--soft); border-radius: 0 0 5px 5px; }
 .key.black { height: 62%; background: var(--ink); z-index: 1; }
 .key.target { background: var(--target); }
 .key.sounding { background: var(--good); }

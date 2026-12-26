@@ -34,7 +34,7 @@ export function keyboardSvg(notes: SongNote[], naming: Naming) {
         return `<rect x="${k.x + 1}" y="0" width="${k.width - 2}" height="${height}" rx="5" fill="var(--${black ? 'black' : 'white'})" stroke="var(--black)" stroke-width="2"/>${
           note
             ? `<rect x="${middle - radius}" y="${height - 14 - radius * 2}" width="${radius * 2}" height="${radius * 2}" rx="${note.hand === 'R' ? 5 : radius}" fill="var(--${note.hand === 'R' ? 'right' : 'left'})"/>
-               <text x="${middle}" y="${height - 14 - radius + 6}" text-anchor="middle" fill="#fff" font-weight="800" font-size="${radius > 18 ? 17 : 13}">${label(k.midi, naming, note.flat)}</text>`
+               <text x="${middle}" y="${height - 14 - radius + 6}" text-anchor="middle" fill="var(--${note.hand === 'R' ? 'right-ink' : 'left-ink'})" font-weight="800" font-size="${radius > 18 ? 17 : 13}">${label(k.midi, naming, note.flat)}</text>`
             : ''
         }`
       })
