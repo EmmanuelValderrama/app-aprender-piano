@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { LESSONS } from '../src/content/lessons'
+import { LESSONS, LEVELS } from '../src/content/lessons'
 import { SONGS } from '../src/content/songs'
 import { RhythmSession, WaitSession } from '../src/engine/session'
 import { barCount, melody, notesInBars, type Song } from '../src/engine/song'
@@ -21,8 +21,8 @@ describe('melody', () => {
 
 describe('contenido', () => {
   const all: Song[] = [...SONGS, ...LESSONS.flatMap((l) => l.exercises)]
-  it('hay 10 lecciones y 5 canciones, sin ids repetidos', () => {
-    expect([LESSONS.length, SONGS.length]).toEqual([10, 5])
+  it('hay 6 niveles, 37 unidades/pruebas y 12 canciones, sin ids repetidos', () => {
+    expect([LEVELS.length, LESSONS.length, SONGS.length]).toEqual([6, 37, 12])
     expect(new Set(all.map((s) => s.id)).size).toBe(all.length)
   })
   it.each(all.map((s) => [s.id, s] as const))('%s: compases completos, una nota a la vez y en rango del micrófono', (_, song) => {

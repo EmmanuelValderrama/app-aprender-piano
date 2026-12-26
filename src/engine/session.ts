@@ -2,7 +2,7 @@ import type { NoteEvent } from '../input/types'
 import type { SongNote } from './song'
 
 export type Verdict = {
-  kind: 'ok' | 'early' | 'late' | 'wrong' | 'ignored'
+  kind: 'ok' | 'early' | 'late' | 'wrong' | 'ignored' | 'hint'
   midi: number
   note?: SongNote
 }
@@ -49,6 +49,12 @@ export class WaitSession {
   get expected(): readonly SongNote[] {
     return this.pending
   }
+  get stepSize() {
+    return this.steps[this.step]?.length ?? 0
+  }
+  get stepIndex() {
+    return this.step
+  }
   get beat() {
     return (this.steps[this.step] ?? this.steps.at(-1))?.[0].beat ?? 0
   }
@@ -58,6 +64,7 @@ export class WaitSession {
 
   play({ midi, time, source }: Played): Verdict {
     if (this.done) return { kind: 'ignored', midi }
+    const isPolyStep = this.stepSize >= 2
     const match =
       this.pending.find((n) => n.midi === midi) ??
       // El micrófono puede confundir la octava por los armónicos.
@@ -66,6 +73,15 @@ export class WaitSession {
       this.last = { midi, time }
       this.hit(match)
       return { kind: 'ok', midi, note: match }
+    }
+    if (source === 'mic' && isPolyStep) {
+      // Descarta repeticiones de una nota ya acertada en este mismo acorde.
+      const alreadyHit = this.steps[this.step].some(
+        (n) => this.played.has(n) && (n.midi === midi || (!this.strictOctave && Math.abs(n.midi - midi) === 12)),
+      )
+      if (alreadyHit) return { kind: 'ignored', midi }
+      // En pasos de varias notas por micrófono, una nota no esperada no penaliza.
+      return { kind: 'hint', midi, note: this.pending[0] }
     }
     // La nota anterior, que aún resuena, no es un error.
     if (source === 'mic' && this.last?.midi === midi && time - this.last.time < ECHO_SECONDS) {
@@ -125,6 +141,14 @@ export class RhythmSession {
     const next = this.notes.find((n) => !this.played.has(n) && !this.missed.has(n))
     return next ? this.notes.filter((n) => n.beat === next.beat && !this.played.has(n) && !this.missed.has(n)) : []
   }
+  get stepSize() {
+    const next = this.notes.find((n) => !this.played.has(n) && !this.missed.has(n))
+    return next ? this.notes.filter((n) => n.beat === next.beat).length : 0
+  }
+  get stepIndex() {
+    const next = this.notes.find((n) => !this.played.has(n) && !this.missed.has(n))
+    return next ? next.beat : -1
+  }
 
   /** Alcance en pulsos: nunca más de medio pulso y algo, para no robar la nota vecina. */
   private reach(beatsPerSecond: number) {
@@ -140,7 +164,12 @@ export class RhythmSession {
       const distance = Math.abs(note.beat - beat)
       if (distance <= reach && (!best || distance < Math.abs(best.beat - beat))) best = note
     }
-    if (!best) return { kind: this.expected.length ? 'wrong' : 'ignored', midi, note: this.expected[0] }
+    if (!best) {
+      if (source === 'mic' && this.stepSize >= 2 && this.expected.length) {
+        return { kind: 'hint', midi, note: this.expected[0] }
+      }
+      return { kind: this.expected.length ? 'wrong' : 'ignored', midi, note: this.expected[0] }
+    }
     const offset = (beat - best.beat) / beatsPerSecond
     this.played.add(best)
     this.offsets.push(offset)

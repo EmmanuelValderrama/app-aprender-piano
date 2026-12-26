@@ -12,6 +12,10 @@ export type Settings = {
   /** Retraso del dispositivo en modo ritmo, en segundos. */
   latency: number
   speed: number
+  /** Modo Duolingo: desbloquea las unidades en orden al completar la anterior. */
+  guidedMode: boolean
+  /** Revisión de avance (4 puntos) por nivel. */
+  reviews: Record<string, boolean[]>
 }
 export type Score = { accuracy: number; at: number }
 export type Progress = { scores: Record<string, Score>; days: string[]; resetAt: number }
@@ -25,6 +29,8 @@ const DEFAULTS: Settings = {
   metronome: true,
   latency: 0,
   speed: 1,
+  guidedMode: true,
+  reviews: {},
 }
 const SETTINGS_KEY = 'piano-ajustes'
 const PROGRESS_KEY = 'piano-progreso'
@@ -93,6 +99,17 @@ export let progress: Progress = cleanProgress(read(PROGRESS_KEY))
 export function saveSettings(change: Partial<Settings>) {
   Object.assign(settings, change)
   write(SETTINGS_KEY, settings)
+}
+
+export function setReviewCheck(levelId: string, index: number, checked: boolean) {
+  const next = [...(settings.reviews[levelId] ?? [false, false, false, false])]
+  next[index] = checked
+  saveSettings({ reviews: { ...settings.reviews, [levelId]: next } })
+}
+
+export function getReviewChecks(levelId: string): boolean[] {
+  const saved = settings.reviews[levelId]
+  return [0, 1, 2, 3].map((i) => Boolean(saved?.[i]))
 }
 
 export function recordScore(id: string, accuracy: number) {

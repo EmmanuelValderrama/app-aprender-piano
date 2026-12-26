@@ -1,7 +1,7 @@
 import { click, pianoOff, pianoOn, prepare, silence, unlockAudio } from '../audio/piano'
 import { type Result, RhythmSession, starsFor, type Verdict, WaitSession } from '../engine/session'
 import { barCount, type Mode, notesInBars, type Song, type SongNote } from '../engine/song'
-import { type LiveInput, now, openInput } from '../input/input'
+import { type LiveInput, midiSupported, now, openInput } from '../input/input'
 import { label, octave } from '../input/notes'
 import type { NoteEvent } from '../input/types'
 import { Stage } from '../render/stage'
@@ -72,6 +72,23 @@ export function mountPractice(root: HTMLElement, { id, title, exercises, exitHas
   const touchable = () => settings.keyboard === 'touch'
   const showKeyboard = () => settings.keyboard !== 'hidden'
   const name = (note: SongNote) => label(note.midi, settings.naming, note.flat)
+  const maxChordSize = (list: readonly SongNote[]) => {
+    const counts = new Map<number, number>()
+    let max = 0
+    for (const n of list) {
+      const next = (counts.get(n.beat) ?? 0) + 1
+      counts.set(n.beat, next)
+      if (next > max) max = next
+    }
+    return max
+  }
+
+  function syncExpected(resetStep = false) {
+    input?.expect?.(
+      session.expected.map((n) => n.midi),
+      { stepSize: session.stepSize, resetStep },
+    )
+  }
 
   function load(i: number) {
     index = i
@@ -89,6 +106,7 @@ export function mountPractice(root: HTMLElement, { id, title, exercises, exitHas
     lastBeat = beat - 0.001
     flashes.clear()
     stage.setNotes(song.notes)
+    syncExpected(true)
   }
 
   async function play() {
@@ -117,6 +135,7 @@ export function mountPractice(root: HTMLElement, { id, title, exercises, exitHas
     // Al reanudar en ritmo se retrocede un compás para volver a entrar.
     if (state !== 'demo' && mode === 'ritmo' && session.progress > 0) beat = Math.floor(beat) - 2
     lastBeat = beat - 0.001
+    syncExpected(true)
     setState('playing')
     announce()
     void keepAwake()
@@ -185,6 +204,7 @@ export function mountPractice(root: HTMLElement, { id, title, exercises, exitHas
     }
     if (event.type === 'off' || state !== 'playing' || event.time < ignoreUntil) return
 
+    const prevStep = session.stepIndex
     let verdict: Verdict
     if (session instanceof WaitSession) {
       verdict = session.play(event)
@@ -195,6 +215,15 @@ export function mountPractice(root: HTMLElement, { id, title, exercises, exitHas
       verdict = session.play(event, played, rate())
     }
     if (verdict.kind === 'ignored') return
+    if (verdict.kind === 'hint') {
+      announce(verdict)
+      return
+    }
+    if (verdict.note && verdict.kind !== 'wrong') {
+      const moved = session.stepIndex !== prevStep
+      if (!moved) input?.markAccepted?.(verdict.note.midi)
+      syncExpected(moved)
+    }
     flashes.set(verdict.note && verdict.kind !== 'wrong' ? verdict.note.midi : event.midi, {
       kind: verdict.kind === 'wrong' ? 'wrong' : 'ok',
       until: now() + 0.45,
@@ -213,6 +242,8 @@ export function mountPractice(root: HTMLElement, { id, title, exercises, exitHas
       const where = same ? (right ? 'pero más agudo' : 'pero más grave') : right ? 'más a la derecha' : 'más a la izquierda'
       text = `✕ Sonó ${label(verdict.midi, settings.naming)}. ${name(verdict.note)} está ${where}`
       if (same) text = `✕ Es ${name(verdict.note)}, ${where}`
+    } else if (verdict?.kind === 'hint' && verdict.note) {
+      text = `Pista: aún falta ${name(verdict.note)}`
     } else if (verdict?.kind === 'early') text = 'Un poco pronto'
     else if (verdict?.kind === 'late') text = 'Un poco tarde'
     else if (verdict?.kind === 'ok' && mode === 'ritmo') text = '✓ A tiempo'
@@ -281,9 +312,13 @@ export function mountPractice(root: HTMLElement, { id, title, exercises, exitHas
       }
       lastBeat = beat
       if (!session.done) {
+        const prevStep = session.stepIndex
         const late = beat - settings.latency * rate()
         const lost = session.advance(late, rate())
-        if (lost.length) say.textContent = `Se pasó ${name(lost[0])}`
+        if (lost.length) {
+          say.textContent = `Se pasó ${name(lost[0])}`
+          syncExpected(session.stepIndex !== prevStep)
+        }
         if (session.done) finish()
       }
     }
@@ -345,11 +380,17 @@ export function mountPractice(root: HTMLElement, { id, title, exercises, exitHas
             `<label><input type="radio" name="${group}" value="${value}" ${value === current ? 'checked' : ''}><span>${text}</span></label>`,
         )
         .join('')
+    const hasFourNoteChord = maxChordSize(notes) >= 4
     panel.innerHTML = `
       <div class="sheet">
         <h1>${escapeHtml(exercises.length > 1 ? song.title : title)}</h1>
         <p>${exercises.length > 1 ? `${escapeHtml(title)}. Ejercicio ${index + 1} de ${exercises.length}.` : `${total} compases.`}
           ${mode === 'espera' ? 'La canción espera a que toques cada nota.' : 'La canción avanza sola: toca cada nota al llegar a la línea.'}</p>
+        ${
+          hasFourNoteChord
+            ? `<p class="mic-note">Con 4 notas a la vez el micrófono es menos fiable (72–76 % en pruebas)${midiSupported() ? ': si puedes, usa MIDI' : ''}.</p>`
+            : ''
+        }
         ${error ? `<p class="error" role="alert">${escapeHtml(error)}</p>` : ''}
         <div class="actions">
           <button id="play" class="primary" ${state === 'opening' ? 'disabled' : ''}>${
@@ -436,7 +477,9 @@ export function mountPractice(root: HTMLElement, { id, title, exercises, exitHas
         return setState('ready')
       case 'forgive':
         if (session instanceof WaitSession && state === 'playing') {
+          const prevStep = session.stepIndex
           session.forgive()
+          syncExpected(session.stepIndex !== prevStep)
           announce()
           if (session.done) finish()
         }

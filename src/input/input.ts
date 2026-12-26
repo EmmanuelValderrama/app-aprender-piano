@@ -1,5 +1,6 @@
+import { type ExpectOptions, HybridDetector } from './hybrid-detector'
 import { describeMicrophoneError, type Microphone, openMicrophone } from './microphone'
-import { type DetectedNote, NoteDetector } from './note-detector'
+import type { DetectedNote } from './note-detector'
 import type { NoteEvent } from './types'
 
 export type Source = NoteEvent['source']
@@ -7,6 +8,10 @@ export type LiveInput = {
   source: Source
   /** Volumen actual del micrófono, 0..1. */
   level: () => number
+  /** Actualiza las notas esperadas (solo relevante para el micrófono híbrido). */
+  expect?: (midis: Iterable<number>, options?: ExpectOptions) => void
+  /** Marca una nota como acertada en el paso actual para evitar repeticiones. */
+  markAccepted?: (midi: number) => void
   close: () => void
 }
 
@@ -30,7 +35,7 @@ async function openMic(
   onNote: (note: DetectedNote) => void,
   onLost: (message: string) => void,
 ): Promise<LiveInput> {
-  let detector: NoteDetector | null = null
+  let detector: HybridDetector | null = null
   let level = 0
   let microphone: Microphone
   try {
@@ -42,7 +47,7 @@ async function openMic(
     throw new Error(describeMicrophoneError(error))
   }
   const { context } = microphone
-  detector = new NoteDetector({
+  detector = new HybridDetector({
     sampleRate: context.sampleRate,
     a4,
     onNote: (note) => onNote({ ...note, time: now() - Math.max(0, context.currentTime - note.time) }),
@@ -55,6 +60,8 @@ async function openMic(
   return {
     source: 'mic',
     level: () => level,
+    expect: (midis, options) => detector?.setExpected(midis, options),
+    markAccepted: (midi) => detector?.markAccepted(midi),
     close: () => {
       context.removeEventListener('statechange', watch)
       void microphone.stop()
