@@ -1,5 +1,6 @@
 import type { Source } from '../input/input'
 import type { Naming } from '../input/notes'
+import { cleanPianoSize, DEFAULT_PIANO_SIZE, type PianoSize } from '../render/keys'
 
 export type KeyboardView = 'touch' | 'guide' | 'hidden'
 export type Settings = {
@@ -16,6 +17,8 @@ export type Settings = {
   guidedMode: boolean
   /** Revisión de avance (4 puntos) por nivel. */
   reviews: Record<string, boolean[]>
+  /** Cantidad de teclas del piano del usuario (49, 61, 76 u 88). */
+  pianoSize: PianoSize
 }
 export type Score = { accuracy: number; at: number }
 export type Progress = { scores: Record<string, Score>; days: string[]; resetAt: number }
@@ -31,6 +34,7 @@ const DEFAULTS: Settings = {
   speed: 1,
   guidedMode: true,
   reviews: {},
+  pianoSize: DEFAULT_PIANO_SIZE,
 }
 const SETTINGS_KEY = 'piano-ajustes'
 const PROGRESS_KEY = 'piano-progreso'
@@ -93,7 +97,12 @@ export function streak(days: string[], today = new Date()) {
   return length
 }
 
-export const settings: Settings = { ...DEFAULTS, ...(read(SETTINGS_KEY) as Partial<Settings> | null) }
+const loadedSettings = read(SETTINGS_KEY) as Partial<Settings> | null
+export const settings: Settings = {
+  ...DEFAULTS,
+  ...loadedSettings,
+  pianoSize: cleanPianoSize(loadedSettings?.pianoSize),
+}
 export let progress: Progress = cleanProgress(read(PROGRESS_KEY))
 
 export function saveSettings(change: Partial<Settings>) {

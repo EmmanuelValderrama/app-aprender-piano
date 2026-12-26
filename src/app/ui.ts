@@ -1,6 +1,14 @@
 import type { SongNote } from '../engine/song'
-import { label, type Naming } from '../input/notes'
-import { keyRange, keyRects } from '../render/keys'
+import { fullName, label, type Naming } from '../input/notes'
+import {
+  keyRange,
+  keyRects,
+  middleCGroupIndex,
+  outOfRangeNotes,
+  PIANO_RANGES,
+  type PianoSize,
+  visibleZoneInPiano,
+} from '../render/keys'
 
 export const escapeHtml = (text: string) =>
   text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
@@ -61,11 +69,123 @@ export function heroPianoSvg() {
   </svg>`
 }
 
-/** Teclado estático que señala las teclas de una lección. */
-export function keyboardSvg(notes: SongNote[], naming: Naming) {
+/** Aviso breve cuando una lección o canción usa notas fuera del rango físico del piano elegido. */
+export function outOfRangeNotice(midis: Iterable<number>, pianoSize: PianoSize, naming: Naming): string {
+  const outside = outOfRangeNotes(midis, PIANO_RANGES[pianoSize])
+  if (!outside.length) return ''
+  const shown = outside
+    .slice(0, 6)
+    .map((m) => (naming === 'c' ? `${label(m, 'c')}${Math.floor(m / 12) - 1}` : fullName(m)))
+    .join(', ')
+  const suffix = outside.length > 6 ? '…' : ''
+  return `<p class="range-warning" role="note">Aviso: incluye notas fuera de tu piano de ${pianoSize} teclas (${escapeHtml(shown + suffix)}). No se han recortado.</p>`
+}
+
+/** Mini mapa del piano completo destacando la zona mostrada y el Do central (MIDI 60). */
+export function pianoMiniMapSvg(
+  shownRange: readonly [number, number],
+  pianoSize: PianoSize,
+  naming: Naming,
+  compact = false,
+): string {
+  const pianoRange = PIANO_RANGES[pianoSize]
+  const [pianoLow, pianoHigh] = pianoRange
+  const width = 700
+  const topPad = compact ? 15 : 22
+  const keyH = compact ? 22 : 34
+  const bottomPad = 4
+  const totalH = topPad + keyH + bottomPad
+  const rects = keyRects(pianoLow, pianoHigh, width)
+  const zone = visibleZoneInPiano(shownRange, pianoRange)
+
+  const byMidi = new Map(rects.map((k) => [k.midi, k]))
+  const middleC = byMidi.get(60)
+
+  const zoneSvg = zone
+    ? (() => {
+        const startRect = byMidi.get(zone[0])
+        const endRect = byMidi.get(zone[1])
+        if (!startRect || !endRect) return ''
+        const x1 = startRect.x
+        const x2 = endRect.x + endRect.width
+        const zw = Math.max(4, x2 - x1)
+        return `<rect class="minimap-zone-fill" x="${x1}" y="${topPad - 2}" width="${zw}" height="${keyH + 4}" rx="3"/>
+                <rect class="minimap-zone-frame" x="${x1}" y="${topPad - 2}" width="${zw}" height="${keyH + 4}" rx="3" fill="none"/>`
+      })()
+    : ''
+
+  const drawKeys = (black: boolean) =>
+    rects
+      .filter((k) => k.black === black)
+      .map((k) => {
+        const inZone = zone ? k.midi >= zone[0] && k.midi <= zone[1] : false
+        const h = black ? keyH * 0.62 : keyH
+        const fill = black
+          ? inZone
+            ? 'var(--black)'
+            : 'color-mix(in srgb, var(--black) 65%, var(--soft))'
+          : inZone
+            ? 'var(--white)'
+            : 'color-mix(in srgb, var(--white) 72%, var(--rule))'
+        const stroke = black ? 'none' : 'var(--ink)'
+        const strokeW = black ? 0 : 0.7
+        return `<rect x="${k.x}" y="${topPad}" width="${Math.max(1.2, k.width)}" height="${h}" fill="${fill}" stroke="${stroke}" stroke-width="${strokeW}"/>`
+      })
+      .join('')
+
+  const middleCMark = middleC
+    ? (() => {
+        const cx = middleC.x + middleC.width / 2
+        const labelText = compact ? (naming === 'c' ? 'C4' : 'Do central') : naming === 'c' ? 'C4' : 'Do central'
+        const triY = topPad - 2
+        const triSize = compact ? 5 : 6.5
+        const textAnchor = cx < 60 ? 'start' : cx > width - 60 ? 'end' : 'middle'
+        return `<rect x="${middleC.x + 0.4}" y="${topPad}" width="${Math.max(2, middleC.width - 0.8)}" height="${keyH}" fill="var(--right)" opacity="0.55"/>
+                <polygon class="minimap-c-shape" points="${cx},${triY} ${cx - triSize},${triY - triSize * 1.1} ${cx + triSize},${triY - triSize * 1.1}" fill="var(--ink)"/>
+                <text class="minimap-c-label" x="${cx}" y="${compact ? 7.5 : 11}" text-anchor="${textAnchor}" font-size="${compact ? 9.5 : 12}" font-weight="800">${labelText}</text>`
+      })()
+    : ''
+
+  const cGroup = middleCGroupIndex(pianoRange)
+  const zoneDesc = zone
+    ? `Zona resaltada: de ${fullName(zone[0])} a ${fullName(zone[1])}.`
+    : 'La zona mostrada queda fuera del rango del piano.'
+  const aria = `Mapa de tu piano completo de ${pianoSize} teclas (de ${fullName(pianoLow)} a ${fullName(pianoHigh)}). ${zoneDesc} Do central marcado en el ${cGroup}.º grupo de dos teclas negras.`
+
+  return `<svg class="minimap-svg ${compact ? 'is-compact' : ''}" viewBox="0 0 ${width} ${totalH}" role="img" aria-label="${escapeHtml(aria)}">
+    <rect x="0" y="${topPad - 2}" width="${width}" height="${keyH + 4}" rx="4" fill="var(--black)"/>
+    ${drawKeys(false)}
+    ${drawKeys(true)}
+    ${zoneSvg}
+    ${middleCMark}
+  </svg>`
+}
+
+/** Teclado estático que señala las teclas de una lección. Por defecto muestra la zona recortada. */
+export function keyboardSvg(
+  notes: SongNote[],
+  naming: Naming,
+  options: { fullRange?: readonly [number, number]; highlightRange?: readonly [number, number] } = {},
+) {
   const byKey = new Map(notes.map((n) => [n.midi, n]))
-  const [low, high] = keyRange([...byKey.keys()], 10)
-  const rects = keyRects(low, high, 700)
+  const [low, high] = options.fullRange ?? keyRange([...byKey.keys()], 10)
+  const whiteCount = keyRects(low, high, 1).filter((k) => !k.black).length
+  const width = options.fullRange ? Math.max(700, whiteCount * 24) : 700
+  const rects = keyRects(low, high, width)
+  const byMidi = new Map(rects.map((k) => [k.midi, k]))
+
+  const zoneHighlight =
+    options.fullRange && options.highlightRange
+      ? (() => {
+          const z = visibleZoneInPiano(options.highlightRange, options.fullRange)
+          if (!z) return ''
+          const a = byMidi.get(z[0])
+          const b = byMidi.get(z[1])
+          if (!a || !b) return ''
+          return `<rect x="${a.x}" y="0" width="${b.x + b.width - a.x}" height="190" fill="var(--ok)" opacity="0.14" pointer-events="none"/>`
+        })()
+      : ''
+
   const draw = (black: boolean) =>
     rects
       .filter((k) => k.black === black)
@@ -74,18 +194,30 @@ export function keyboardSvg(notes: SongNote[], naming: Naming) {
         const height = black ? 118 : 188
         const middle = k.x + k.width / 2
         const radius = Math.min(k.width * 0.44, 22)
-        return `<rect x="${k.x + 1}" y="0" width="${k.width - 2}" height="${height}" rx="5" fill="var(--${black ? 'black' : 'white'})" stroke="var(--black)" stroke-width="2"/>${
+        const isMidC = Boolean(options.fullRange) && k.midi === 60
+        const midCTag =
+          isMidC && !note
+            ? `<text x="${middle}" y="${height - 16}" text-anchor="middle" fill="var(--ink)" font-weight="800" font-size="11">${naming === 'c' ? 'C4' : 'Do'}</text>`
+            : ''
+        return `<rect x="${k.x + 1}" y="0" width="${Math.max(1.5, k.width - 2)}" height="${height}" rx="${options.fullRange ? 3 : 5}" fill="var(--${black ? 'black' : 'white'})" stroke="var(--black)" stroke-width="${options.fullRange ? 1.3 : 2}"/>${
           note
             ? `<rect x="${middle - radius}" y="${height - 14 - radius * 2}" width="${radius * 2}" height="${radius * 2}" rx="${note.hand === 'R' ? 5 : radius}" fill="var(--${note.hand === 'R' ? 'right' : 'left'})"/>
-               <text x="${middle}" y="${height - 14 - radius + 6}" text-anchor="middle" fill="var(--${note.hand === 'R' ? 'right-ink' : 'left-ink'})" font-weight="800" font-size="${radius > 18 ? 17 : 13}">${label(k.midi, naming, note.flat)}</text>`
-            : ''
+               <text x="${middle}" y="${height - 14 - radius + 6}" text-anchor="middle" fill="var(--${note.hand === 'R' ? 'right-ink' : 'left-ink'})" font-weight="800" font-size="${Math.max(10, Math.min(17, radius * 0.9))}">${label(k.midi, naming, note.flat)}</text>`
+            : midCTag
         }`
       })
       .join('')
-  return `<svg class="keys" viewBox="0 0 700 190" role="img" aria-label="Teclas que se usan: ${[...byKey.values()]
-    .sort((a, b) => a.midi - b.midi)
-    .map((n) => label(n.midi, naming, n.flat))
-    .join(', ')}">${draw(false)}${draw(true)}</svg>`
+  const roleLabel = options.fullRange
+    ? `Piano completo con las teclas que se usan: ${[...byKey.values()]
+        .sort((a, b) => a.midi - b.midi)
+        .map((n) => label(n.midi, naming, n.flat))
+        .join(', ')}`
+    : `Teclas que se usan: ${[...byKey.values()]
+        .sort((a, b) => a.midi - b.midi)
+        .map((n) => label(n.midi, naming, n.flat))
+        .join(', ')}`
+
+  return `<svg class="keys ${options.fullRange ? 'is-full' : ''}" viewBox="0 0 ${width} 190" role="img" aria-label="${escapeHtml(roleLabel)}"${options.fullRange ? ` style="min-width:${width}px"` : ''}>${zoneHighlight}${draw(false)}${draw(true)}</svg>`
 }
 
 const DIATONIC_INDEX = [0, 0, 1, 1, 2, 3, 3, 4, 4, 5, 5, 6]

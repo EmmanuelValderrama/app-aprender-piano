@@ -36,13 +36,20 @@ export class Stage {
   private keysTop = 0
   private rects: KeyRect[] = []
 
-  constructor(private readonly canvas: HTMLCanvasElement) {
+  constructor(
+    private readonly canvas: HTMLCanvasElement,
+    private readonly onRangeChange?: (range: [number, number]) => void,
+  ) {
     this.ctx = canvas.getContext('2d')!
     this.resize.observe(canvas)
     this.theme.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] })
     this.scheme.addEventListener('change', this.onScheme)
     this.readPalette()
     this.measure()
+  }
+
+  get range(): [number, number] {
+    return [this.low, this.high]
   }
 
   destroy() {
@@ -80,6 +87,7 @@ export class Stage {
     // En pantallas anchas se añaden teclas para que no queden desproporcionadas.
     ;[this.low, this.high] = keyRange(this.midis, Math.max(8, Math.min(22, Math.round(clientWidth / 82))))
     this.rects = keyRects(this.low, this.high, clientWidth)
+    this.onRangeChange?.([this.low, this.high])
   }
 
   /** Tecla bajo un punto del canvas, o null si está en la zona de notas. */

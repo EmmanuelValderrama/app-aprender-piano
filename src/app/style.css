@@ -211,14 +211,29 @@ button:disabled { opacity: .5; cursor: default; }
 .songs em { font-style: normal; font-size: 15px; font-weight: 600; }
 
 /* ---- Página de unidad / prueba ---- */
-.lesson-head { background: var(--sun); border-bottom: 3px solid var(--ink); }
+.lesson-head { background: var(--sun); border-bottom: 3px solid var(--ink); overflow-x: clip; }
 .lesson-head .wrap { padding-bottom: 0; }
 .unit-kicker { margin: 0 0 8px; font-size: 15px; font-weight: 600; }
 .unit-kicker a { text-decoration: underline; text-underline-offset: 3px; }
 .unit-summary { margin: 0 0 12px; font-size: 17px; opacity: .9; }
 .staff-wrap { margin: 12px 0 6px; padding: 12px; border-radius: 12px; background: var(--bg); border: 2px solid var(--ink); color: var(--ink); max-width: 680px; }
 .staff { display: block; width: 100%; height: auto; }
-.keys { display: block; width: 100%; max-width: 860px; margin-top: 16px; border-top: 6px solid var(--black); }
+.keys-area { margin-top: 14px; }
+.minimap-wrap { max-width: 860px; padding: 10px 14px; border-radius: 12px; background: var(--bg); border: 2px solid var(--ink); display: grid; gap: 8px; }
+.minimap-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; }
+.minimap-caption { margin: 0; font-size: 14px; font-weight: 600; line-height: 1.35; flex: 1 1 260px; }
+.keys-toggle { flex: none; min-height: 40px; padding: 6px 14px; font-size: 14px; font-weight: 800; border-radius: 9px; background: var(--bg); color: var(--ink); border: 2px solid var(--ink); }
+.keys-toggle[aria-pressed='true'] { background: var(--ink); color: var(--bg); }
+.minimap-svg { display: block; width: 100%; height: auto; }
+.minimap-zone-fill { fill: color-mix(in srgb, var(--ok) 26%, transparent); }
+.minimap-zone-frame { stroke: var(--ink); stroke-width: 3; }
+.minimap-c-label { fill: var(--ink); }
+.minimap-c-shape { fill: var(--ink); }
+.range-warning { margin: 0; padding: 8px 12px; border-radius: 8px; background: var(--stage); border: 1.5px solid var(--ink); font-size: 13.5px; font-weight: 600; line-height: 1.35; }
+.keys-scroll { max-width: 860px; margin-top: 14px; overflow-x: auto; -webkit-overflow-scrolling: touch; border-top: 6px solid var(--black); }
+.keys-scroll:focus-visible { outline: 3px solid light-dark(#000807, #61e786); outline-offset: 2px; }
+.keys { display: block; width: 100%; margin-top: 0; }
+.keys.is-full { width: auto; }
 
 .lesson-body { display: grid; gap: 32px; }
 .lock-banner { padding: 18px 20px; border-radius: 12px; background: var(--sun); border: 2px solid var(--ink); }
@@ -278,6 +293,8 @@ select, input[type='number'], textarea { width: 100%; min-height: 48px; padding:
 .mic i { display: block; height: 100%; background: var(--ok); transform: scaleY(0); transform-origin: bottom; }
 .bar { height: 6px; background: var(--rule); }
 .bar i { display: block; width: 0; height: 100%; background: var(--ok); }
+.practice-minimap { display: flex; justify-content: center; align-items: center; padding: 3px 12px; background: var(--bg); border-bottom: 1.5px solid var(--rule); flex: none; }
+.practice-minimap .minimap-svg { width: min(100%, 440px); height: auto; max-height: 32px; }
 .stage { position: relative; flex: 1; min-height: 0; }
 canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 .panel { position: absolute; inset: 0; display: flex; padding: 14px; overflow-y: auto; }
@@ -335,6 +352,9 @@ legend { float: left; padding: 0; font-size: 15px; }
   .lesson { grid-template-columns: minmax(0, 1fr); }
   fieldset { grid-template-columns: minmax(0, 1fr); gap: 4px; }
   .row { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+}
+@media (max-height: 520px) {
+  .practice-minimap { display: none; }
 }
 @media (max-height: 460px) {
   .practice header { min-height: 50px; padding-block: 1px; }

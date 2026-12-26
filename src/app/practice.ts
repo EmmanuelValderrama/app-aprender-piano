@@ -6,7 +6,7 @@ import { label, octave } from '../input/notes'
 import type { NoteEvent } from '../input/types'
 import { Stage } from '../render/stage'
 import { type KeyboardView, recordScore, saveSettings, settings } from '../storage/store'
-import { escapeHtml, icon, stars } from './ui'
+import { escapeHtml, icon, outOfRangeNotice, pianoMiniMapSvg, stars } from './ui'
 
 type Options = {
   id: string
@@ -33,6 +33,7 @@ export function mountPractice(root: HTMLElement, { id, title, exercises, exitHas
         <button id="pause" class="round" aria-label="Pausa">${icon('pause')}</button>
       </header>
       <div class="bar"><i id="progress"></i></div>
+      <div id="practice-minimap" class="practice-minimap"></div>
       <div class="stage"><canvas id="canvas" aria-label="Notas que caen y teclado"></canvas>
         <div id="panel" class="panel" role="dialog" aria-label="Opciones de práctica"></div>
       </div>
@@ -41,7 +42,15 @@ export function mountPractice(root: HTMLElement, { id, title, exercises, exitHas
   const canvas = $<HTMLCanvasElement>('#canvas')
   const panel = $('#panel')
   const say = $('#say')
-  const stage = new Stage(canvas)
+  const miniMap = $('#practice-minimap')
+  let lastRangeKey = ''
+  const renderMiniMap = (range: readonly [number, number]) => {
+    const key = `${range[0]}-${range[1]}-${settings.pianoSize}-${settings.naming}-${settings.keyboard}`
+    if (key === lastRangeKey) return
+    lastRangeKey = key
+    miniMap.innerHTML = pianoMiniMapSvg(range, settings.pianoSize, settings.naming, true)
+  }
+  const stage = new Stage(canvas, (range) => renderMiniMap(range))
   const finePointer = matchMedia('(hover: hover) and (pointer: fine)').matches
 
   let destroyed = false
@@ -106,6 +115,7 @@ export function mountPractice(root: HTMLElement, { id, title, exercises, exitHas
     lastBeat = beat - 0.001
     flashes.clear()
     stage.setNotes(song.notes)
+    renderMiniMap(stage.range)
     syncExpected(true)
   }
 
@@ -391,6 +401,7 @@ export function mountPractice(root: HTMLElement, { id, title, exercises, exitHas
             ? `<p class="mic-note">Con 4 notas a la vez el micrófono es menos fiable (72–76 % en pruebas)${midiSupported() ? ': si puedes, usa MIDI' : ''}.</p>`
             : ''
         }
+        ${outOfRangeNotice(song.notes.map((n) => n.midi), settings.pianoSize, settings.naming)}
         ${error ? `<p class="error" role="alert">${escapeHtml(error)}</p>` : ''}
         <div class="actions">
           <button id="play" class="primary" ${state === 'opening' ? 'disabled' : ''}>${

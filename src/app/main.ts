@@ -3,9 +3,28 @@ import { SONGS, type SongEntry } from '../content/songs'
 import { starsFor } from '../engine/session'
 import { type LiveInput, midiSupported, openInput, type Source } from '../input/input'
 import { fullName, type Naming } from '../input/notes'
+import {
+  keyRange,
+  keyRects,
+  middleCHint,
+  PIANO_RANGES,
+  PIANO_SIZES,
+  type PianoSize,
+  visibleZoneInPiano,
+} from '../render/keys'
 import * as store from '../storage/store'
 import { mountPractice } from './practice'
-import { escapeHtml, heroPianoSvg, icon, type IconName, keyboardSvg, staffSvg, stars } from './ui'
+import {
+  escapeHtml,
+  heroPianoSvg,
+  icon,
+  type IconName,
+  keyboardSvg,
+  outOfRangeNotice,
+  pianoMiniMapSvg,
+  staffSvg,
+  stars,
+} from './ui'
 import './style.css'
 
 const app = document.getElementById('app')!
@@ -324,6 +343,32 @@ function lessonPage(lesson: Lesson, globalIdx: number) {
     ? `<div class="staff-wrap">${staffSvg(lesson.staff.clef, lesson.staff.midis, settings.naming)}</div>`
     : ''
 
+  const allNotes = lesson.exercises.flatMap((e) => e.notes)
+  const midis = allNotes.map((n) => n.midi)
+  const zoomedRange = keyRange(midis, 10)
+  const pianoRange = PIANO_RANGES[settings.pianoSize]
+  const fullRange: [number, number] = [Math.min(pianoRange[0], ...midis), Math.max(pianoRange[1], ...midis)]
+  const rangeWarning = outOfRangeNotice(midis, settings.pianoSize, settings.naming)
+  const cHint = lesson.id === 'u1-1' ? ` ${middleCHint(settings.pianoSize)}` : ''
+  let showFull = false
+
+  const renderKeysArea = () => `
+    <div class="minimap-wrap">
+      <div class="minimap-head">
+        <p class="minimap-caption">Aquí ves solo una parte de tu piano. Busca esta zona en el tuyo.${escapeHtml(cHint)}</p>
+        <button type="button" id="toggle-full-keys" class="keys-toggle" aria-pressed="${showFull}">${
+          showFull ? 'Ver zona ampliada' : 'Ver piano completo'
+        }</button>
+      </div>
+      ${pianoMiniMapSvg(zoomedRange, settings.pianoSize, settings.naming, false)}
+      ${rangeWarning}
+    </div>
+    <div class="keys-scroll" tabindex="0" aria-label="${
+      showFull ? 'Teclado completo desplazable' : 'Zona ampliada del teclado'
+    }">
+      ${keyboardSvg(allNotes, settings.naming, showFull ? { fullRange, highlightRange: zoomedRange } : {})}
+    </div>`
+
   const nextAvailable = LESSONS[nextIndex()]
 
   app.innerHTML = `${nav('inicio')}
@@ -333,7 +378,7 @@ function lessonPage(lesson: Lesson, globalIdx: number) {
         <h1>${escapeHtml(lesson.title)}</h1>
         <p class="unit-summary">${escapeHtml(lesson.summary)}</p>
         ${staffHtml}
-        ${keyboardSvg(lesson.exercises.flatMap((e) => e.notes), settings.naming)}
+        <div id="lesson-keys-area" class="keys-area">${renderKeysArea()}</div>
       </div></section>
       <div class="wrap lesson-body">
         ${
@@ -359,6 +404,36 @@ function lessonPage(lesson: Lesson, globalIdx: number) {
         ${reviewHtml}
       </div>
     </main>`
+
+  const centerFullKeyboard = () => {
+    const scrollEl = app.querySelector<HTMLElement>('.keys-scroll')
+    const svgEl = scrollEl?.querySelector<SVGElement>('svg')
+    if (!scrollEl || !svgEl) return
+    const zone = visibleZoneInPiano(zoomedRange, fullRange)
+    if (!zone) return
+    const rects = keyRects(fullRange[0], fullRange[1], 1)
+    const startRect = rects.find((k) => k.midi === zone[0])
+    const endRect = rects.find((k) => k.midi === zone[1])
+    if (!startRect || !endRect) return
+    const centerRatio = (startRect.x + endRect.x + endRect.width) / 2
+    const svgWidth = svgEl.getBoundingClientRect().width || svgEl.scrollWidth
+    scrollEl.scrollLeft = Math.max(0, centerRatio * svgWidth - scrollEl.clientWidth / 2)
+  }
+
+  const bindKeysToggle = () => {
+    const btn = document.getElementById('toggle-full-keys')
+    if (!btn) return
+    btn.onclick = () => {
+      showFull = !showFull
+      const area = document.getElementById('lesson-keys-area')
+      if (!area) return
+      area.innerHTML = renderKeysArea()
+      bindKeysToggle()
+      document.getElementById('toggle-full-keys')?.focus()
+      if (showFull) requestAnimationFrame(centerFullKeyboard)
+    }
+  }
+  bindKeysToggle()
 
   document.getElementById('unlock-all')?.addEventListener('click', () => {
     saveSettings({ guidedMode: false })
@@ -521,6 +596,10 @@ function settingsPage() {
         ['guide', 'Solo guía'],
         ['hidden', 'Oculto'],
       ])}
+      ${select('pianoSize', '¿Cuántas teclas tiene tu piano?', String(settings.pianoSize), PIANO_SIZES.map((s) => {
+        const [low, high] = PIANO_RANGES[s]
+        return [String(s), `${s} teclas (${fullName(low)}–${fullName(high)})`]
+      }))}
       ${select('naming', 'Nombres de las notas', settings.naming, [
         ['do', 'Do Re Mi'],
         ['c', 'C D E'],
@@ -543,6 +622,7 @@ function settingsPage() {
     $('source').focus()
   }
   $('keyboard').onchange = (e) => saveSettings({ keyboard: (e.target as HTMLSelectElement).value as store.KeyboardView })
+  $('pianoSize').onchange = (e) => saveSettings({ pianoSize: Number((e.target as HTMLSelectElement).value) as PianoSize })
   $('naming').onchange = (e) => saveSettings({ naming: (e.target as HTMLSelectElement).value as Naming })
   const number = (id: string, low: number, high: number, save: (value: number) => void) => {
     const field = $<HTMLInputElement>(id)
