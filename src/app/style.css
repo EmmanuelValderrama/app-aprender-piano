@@ -441,3 +441,28 @@ legend { float: left; padding: 0; font-size: 15px; }
   .mascot-bubble { width: 100%; }
   .sticker-grid { grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 10px; }
 }
+
+/* ---- Cuenta opcional y sincronización ---- */
+.account-link { flex: none; display: inline-flex; align-items: center; justify-content: center; min-height: 40px; padding: 6px 12px; font-size: 14px; font-weight: 800; border-radius: 999px; border: 2px solid var(--ink); background: var(--bg); color: var(--ink); text-decoration: none; white-space: nowrap; max-width: 150px; overflow: hidden; text-overflow: ellipsis; }
+.account-link:hover { background: color-mix(in srgb, var(--ink) 10%, transparent); }
+.account-link.is-kid-discreet { font-size: 14px; font-weight: 700; min-height: 44px; padding: 4px 10px; border-width: 1.5px; background: color-mix(in srgb, var(--bg) 70%, transparent); }
+.auth-expired-bar { margin: 0; padding: 8px max(12px, 4vw); background: var(--stage); border-bottom: 2px solid var(--ink); font-size: 14px; font-weight: 600; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.auth-expired-bar a { font-weight: 800; text-decoration: underline; text-underline-offset: 3px; }
+.account-box { margin: 28px 0 12px; padding: 20px; border-radius: 14px; border: 2px solid var(--ink); background: var(--field); display: grid; gap: 12px; }
+.account-box h2 { margin: 0; }
+.account-note, .account-user { margin: 0; font-size: 15px; }
+.login-form { display: grid; gap: 12px; }
+.field { display: grid; gap: 6px; font-size: 15px; font-weight: 600; }
+.field input[type='text'], .field input[type='password'] { width: 100%; min-height: 48px; padding: 8px 12px; background: var(--bg); border: 2px solid var(--ink); border-radius: 8px; }
+.pass-row { display: flex; gap: 8px; align-items: stretch; }
+.pass-row input { flex: 1; }
+.pass-row button { flex: none; min-width: 96px; }
+.sync-status { margin: 0; font-size: 14.5px; font-weight: 700; padding: 8px 12px; border-radius: 8px; background: var(--stage); border: 1.5px solid var(--rule); width: fit-content; }
+.sync-status.is-synced { border-color: var(--ink); background: color-mix(in srgb, var(--ok) 30%, var(--bg)); }
+.sync-status.is-expired, .sync-status.is-error { border-color: var(--ink); }
+.account-msg { margin: 0; font-size: 14.5px; font-weight: 600; color: var(--ink); }
+.account-msg:empty { display: none; }
+.anon-choice { padding: 14px; border-radius: 10px; background: var(--sun); border: 2px solid var(--ink); display: grid; gap: 10px; }
+.anon-choice p { margin: 0; }
+:root.kid-mode .field input[type='text'],
+:root.kid-mode .field input[type='password'] { min-height: 56px; font-size: 18px; }

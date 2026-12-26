@@ -222,7 +222,7 @@ export function keyboardSvg(
               : ''
           const handLetter = note?.hand === 'L' ? 'I' : 'D'
           const marker = note
-            ? `<rect x="${middle - radius}" y="${height - 14 - radius * 2}" width="${radius * 2}" height="${radius * 2}" rx="${note.hand === 'R' ? 5 : radius}" fill="${black ? nc.baseFill : 'var(--bg)'}" stroke="#000807" stroke-width="2.2"/>
+            ? `<rect x="${middle - radius}" y="${height - 14 - radius * 2}" width="${radius * 2}" height="${radius * 2}" rx="${note.hand === 'R' ? 5 : radius}" fill="${black ? nc.baseFill : '#fbf9ff'}" stroke="#000807" stroke-width="2.2"/>
                <text x="${middle}" y="${height - 14 - radius + (radius >= 16 ? 1 : 5)}" text-anchor="middle" fill="#000807" font-weight="800" font-size="${Math.max(9.5, Math.min(15, radius * 0.78))}">${label(k.midi, naming, note.flat)}</text>
                ${radius >= 14 ? `<text x="${middle}" y="${height - 14 - radius + Math.min(15, radius * 0.72)}" text-anchor="middle" fill="#000807" font-weight="800" font-size="${Math.max(8, Math.min(11, radius * 0.5))}">${handLetter}</text>` : ''}`
             : baseName

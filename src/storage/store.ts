@@ -40,7 +40,14 @@ const DEFAULTS: Settings = {
   kidMode: false,
 }
 const SETTINGS_KEY = 'piano-ajustes'
-const PROGRESS_KEY = 'piano-progreso'
+export const PROGRESS_KEY = 'piano-progreso'
+export const SESSION_KEY = 'piano-sesion'
+
+export const progressKeyForUser = (usuario: string) =>
+  `piano-progreso-cuenta:${encodeURIComponent(usuario.trim().toLowerCase())}`
+
+export const hasProgressData = (p: Progress) =>
+  Object.keys(p.scores).length > 0 || p.days.length > 0 || p.resetAt > 0
 
 function read(key: string): unknown {
   try {
@@ -112,7 +119,57 @@ export function migrateSettings(raw: unknown): Settings {
 
 const loadedSettings = read(SETTINGS_KEY)
 export const settings: Settings = migrateSettings(loadedSettings)
-export let progress: Progress = cleanProgress(read(PROGRESS_KEY))
+function readActiveSessionUser(): string | null {
+  const raw = read(SESSION_KEY) as { token?: unknown; expira?: unknown; usuario?: unknown } | null
+  if (!raw || typeof raw.token !== 'string' || !raw.token || typeof raw.usuario !== 'string' || !raw.usuario.trim()) {
+    return null
+  }
+  const expMs = typeof raw.expira === 'number' ? (raw.expira < 1e12 ? raw.expira * 1000 : raw.expira) : Date.parse(String(raw.expira ?? ''))
+  if (Number.isFinite(expMs) && expMs <= Date.now()) return null
+  return raw.usuario.trim()
+}
+
+let activeUser: string | null = readActiveSessionUser()
+const activeProgressKey = () => (activeUser ? progressKeyForUser(activeUser) : PROGRESS_KEY)
+
+export let progress: Progress = cleanProgress(read(activeProgressKey()))
+
+let onLocalProgressChange: ((next: Progress) => void) | null = null
+let customAccountGuard: () => boolean = () => activeUser !== null
+
+export function setLocalProgressListener(cb: ((next: Progress) => void) | null) {
+  onLocalProgressChange = cb
+}
+
+export function setCustomAccountGuard(fn: () => boolean) {
+  customAccountGuard = fn
+}
+
+export function getActiveUser(): string | null {
+  return activeUser
+}
+
+export function readAnonymousProgress(): Progress {
+  return cleanProgress(read(PROGRESS_KEY))
+}
+
+export function readAccountProgress(usuario: string): Progress {
+  return cleanProgress(read(progressKeyForUser(usuario)))
+}
+
+/** Cambia el ámbito local de progreso (cuenta o sin cuenta) sin mezclar copias. */
+export function switchProgressScope(usuario: string | null, next?: Progress) {
+  activeUser = usuario ? usuario.trim() : null
+  const value = next ? cleanProgress(next) : cleanProgress(read(activeProgressKey()))
+  progress = value
+  write(activeProgressKey(), progress)
+}
+
+/** Actualiza el progreso activo desde la sincronización sin disparar re-subida en bucle. */
+export function replaceActiveProgress(next: Progress) {
+  progress = cleanProgress(next)
+  write(activeProgressKey(), progress)
+}
 
 export function saveSettings(change: Partial<Settings>) {
   Object.assign(settings, change)
@@ -139,7 +196,8 @@ export const clearProgress = () => setProgress({ scores: {}, days: [], resetAt: 
 
 function setProgress(next: Progress) {
   progress = next
-  write(PROGRESS_KEY, progress)
+  write(activeProgressKey(), progress)
+  onLocalProgressChange?.(progress)
   void push()
 }
 
@@ -161,17 +219,20 @@ let dirty = false
 
 export async function connectCloud(onChange: () => void) {
   try {
+    // Si hay una cuenta propia activa, evitamos que ambas sincronizaciones se pisen.
+    if (customAccountGuard()) return
     const [db, user] = await Promise.all([window.claude?.use('db'), window.claude?.use('user')])
     const id = await user?.id()
-    if (!db || !id) return
+    if (!db || !id || customAccountGuard()) return
     const doc: Doc = db.doc(`data/users/${id}/progreso`)
     const snapshot = await doc.get()
+    if (customAccountGuard()) return
     const stored = cleanProgress(snapshot.exists ? snapshot.data() : null)
     const merged = mergeProgress(progress, stored)
     cloud = doc
     const changed = JSON.stringify(merged) !== JSON.stringify(progress)
     progress = merged
-    write(PROGRESS_KEY, progress)
+    write(activeProgressKey(), progress)
     if (JSON.stringify(merged) !== JSON.stringify(stored)) void push()
     if (changed) onChange()
   } catch (error) {
@@ -180,12 +241,12 @@ export async function connectCloud(onChange: () => void) {
 }
 
 async function push() {
-  if (!cloud) return
+  if (!cloud || customAccountGuard()) return
   dirty = true
   if (pushing) return
   pushing = true
   try {
-    while (dirty) {
+    while (dirty && !customAccountGuard()) {
       dirty = false
       await cloud.set(JSON.parse(JSON.stringify(progress)))
     }

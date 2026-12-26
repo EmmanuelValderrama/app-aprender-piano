@@ -14,6 +14,7 @@ import {
   visibleZoneInPiano,
 } from '../render/keys'
 import * as store from '../storage/store'
+import { formatSyncStatus, initSyncBindings, syncClient } from '../storage/sync'
 import { type MascotMood, mascotSvg, stickerSvg } from './mascot'
 import { mountPractice } from './practice'
 import {
@@ -138,6 +139,18 @@ const nav = (current: string) => {
       ]
   const run = store.streak(store.progress.days)
   const starsCount = totalStars()
+  const session = syncClient.getSession()
+  const accountLabel = session ? escapeHtml(session.nombre) : kid ? 'Entrar' : 'Entrar'
+  const accountBtn = `<a href="#cuenta" class="account-link ${kid ? 'is-kid-discreet' : ''}" aria-label="${
+    session ? `Tu cuenta: ${escapeHtml(session.nombre)}` : 'Entrar a tu cuenta'
+  }">${accountLabel}</a>`
+  const snap = syncClient.snapshot()
+  const expiredBar =
+    snap.kind === 'expired' && current !== 'ajustes'
+      ? `<p class="auth-expired-bar" role="status" aria-live="polite">${escapeHtml(
+          kid ? 'Vuelve a entrar en Ajustes para guardar en la nube. Aquí no se borró nada.' : 'Tu sesión venció. Tu progreso local sigue guardado; vuelve a entrar en Ajustes.',
+        )} <a href="#cuenta">Entrar</a></p>`
+      : ''
   return `
   <nav class="top">
     <a class="brand" href="#inicio">Teclas</a>
@@ -149,6 +162,7 @@ const nav = (current: string) => {
     <button type="button" id="kid-toggle" class="kid-toggle" aria-pressed="${kid}">${
       kid ? 'Modo niño: sí' : 'Modo niño'
     }</button>
+    ${accountBtn}
     ${
       kid
         ? ''
@@ -157,7 +171,7 @@ const nav = (current: string) => {
             <span class="stat" title="Estrellas ganadas">${stars(1)}<b>${starsCount}</b></span>
           </div>`
     }
-  </nav>`
+  </nav>${expiredBar}`
 }
 
 // ---- Inicio: Camino estilo Duolingo ----
@@ -771,11 +785,66 @@ function calibration() {
 
 // ---- Ajustes ----
 
-function settingsPage() {
+function settingsPage(focusAccount = false) {
+  const kid = settings.kidMode
+  const snap = syncClient.snapshot()
+  const session = snap.session
+  const statusText = formatSyncStatus(snap, kid)
   const select = (id: string, text: string, value: string, items: [string, string][]) =>
     `<label class="row"><span>${text}</span><select id="${id}">${items
       .map(([v, t]) => `<option value="${v}" ${v === value ? 'selected' : ''}>${t}</option>`)
       .join('')}</select></label>`
+
+  const accountSection = session
+    ? `<section id="tu-cuenta" class="account-box" aria-labelledby="account-heading">
+        <h2 id="account-heading">Tu cuenta</h2>
+        <p class="account-user">${kid ? 'Hola, ' : 'Conectado como '}<b>${escapeHtml(session.nombre)}</b> (${escapeHtml(session.usuario)})</p>
+        <p id="sync-status" class="sync-status is-${snap.kind}" role="status" aria-live="polite">${escapeHtml(statusText)}</p>
+        <div class="actions">
+          <button type="button" id="sync-now">${kid ? 'Guardar ahora' : 'Sincronizar ahora'}</button>
+          <button type="button" id="logout-btn">Cerrar sesión</button>
+        </div>
+        <p id="logout-warn" class="account-msg" role="alert" hidden></p>
+        <div id="logout-confirm-actions" class="actions" hidden>
+          <button type="button" id="logout-force">Salir igual</button>
+          <button type="button" id="logout-cancel">Seguir conectado</button>
+        </div>
+      </section>`
+    : `<section id="tu-cuenta" class="account-box" aria-labelledby="account-heading">
+        <h2 id="account-heading">Tu cuenta</h2>
+        <p class="account-note">${
+          kid
+            ? 'Entrar es opcional. Tu progreso se guarda primero en este aparato. La cuenta la crea el administrador.'
+            : 'Entrar es opcional: la app funciona igual sin cuenta y primero guarda todo en este dispositivo. No hay registro público ni recuperación de contraseña; la cuenta la crea el administrador.'
+        }</p>
+        ${
+          syncClient.hasPendingAnonChoice()
+            ? `<div id="anon-choice" class="anon-choice" role="group" aria-label="Progreso en este dispositivo">
+                <p><b>¿Sumar a tu cuenta lo que hiciste en este dispositivo?</b></p>
+                <div class="actions">
+                  <button type="button" id="anon-yes" class="primary">Sí, sumarlo</button>
+                  <button type="button" id="anon-no">No, dejarlo aparte</button>
+                  <button type="button" id="anon-cancel">Cancelar</button>
+                </div>
+              </div>`
+            : `<form id="login-form" class="login-form" novalidate>
+                <label class="field"><span>Usuario</span><input id="login-user" name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" required></label>
+                <label class="field"><span>Contraseña</span>
+                  <div class="pass-row">
+                    <input id="login-pass" name="password" type="password" autocomplete="current-password" required>
+                    <button type="button" id="toggle-pass" aria-pressed="false" aria-controls="login-pass">Mostrar</button>
+                  </div>
+                </label>
+                <div class="actions">
+                  <button type="submit" id="login-submit" class="primary">Entrar</button>
+                </div>
+              </form>`
+        }
+        <p id="auth-msg" class="account-msg" role="status" aria-live="polite">${escapeHtml(
+          snap.kind === 'expired' ? statusText : '',
+        )}</p>
+      </section>`
+
   app.innerHTML = `${nav('ajustes')}
     <main class="wrap narrow"><h1>Ajustes</h1>
       <div class="row"><span>Modo niño<small>Para 6 a 10 años: teclas de colores, frases cortas, voz opcional y álbum de stickers.</small></span>
@@ -804,8 +873,13 @@ function settingsPage() {
       <label class="row"><span>Afinación del La, en Hz</span><input id="a4" type="number" inputmode="decimal" min="400" max="480" step="0.1" value="${settings.a4}"></label>
       <label class="row"><span>Retraso del dispositivo, en milisegundos<small>Solo cuenta en el modo ritmo.</small></span><input id="latency" type="number" inputmode="numeric" min="0" max="400" step="10" value="${Math.round(settings.latency * 1000)}"></label>
       <p><a class="button" href="#afinar">Calibrar con el micrófono</a></p>
+      ${accountSection}
       <h2>Tu progreso</h2>
-      <p id="saved">Cópialo para guardarlo o pasarlo a otro dispositivo.</p>
+      <p id="saved">${
+        session
+          ? 'Tu progreso se guarda en este dispositivo y se sincroniza con tu cuenta.'
+          : 'Cópialo para guardarlo o pasarlo a otro dispositivo.'
+      }</p>
       <div class="actions"><button id="copy">Copiar progreso</button><button id="wipe">Borrar progreso</button></div>
       <label class="paste"><span>Restaurar una copia</span><textarea id="backup" rows="3" placeholder="Pega aquí el texto copiado"></textarea></label>
       <button id="restore">Restaurar</button>
@@ -835,6 +909,80 @@ function settingsPage() {
   }
   number('a4', 400, 480, (a4) => saveSettings({ a4 }))
   number('latency', 0, 400, (ms) => saveSettings({ latency: ms / 1000 }))
+
+  // ---- Eventos de cuenta ----
+  const togglePass = document.getElementById('toggle-pass') as HTMLButtonElement | null
+  if (togglePass) {
+    togglePass.onclick = () => {
+      const passInput = $<HTMLInputElement>('login-pass')
+      const show = passInput.type === 'password'
+      passInput.type = show ? 'text' : 'password'
+      togglePass.setAttribute('aria-pressed', String(show))
+      togglePass.textContent = show ? 'Ocultar' : 'Mostrar'
+    }
+  }
+  const loginForm = document.getElementById('login-form') as HTMLFormElement | null
+  if (loginForm) {
+    loginForm.onsubmit = async (e) => {
+      e.preventDefault()
+      const userField = $<HTMLInputElement>('login-user')
+      const passField = $<HTMLInputElement>('login-pass')
+      const submitBtn = $<HTMLButtonElement>('login-submit')
+      const msg = $('auth-msg')
+      const usuario = userField.value
+      const clave = passField.value
+      passField.value = ''
+      submitBtn.disabled = true
+      msg.textContent = 'Entrando…'
+      const result = await syncClient.login(usuario, clave)
+      if (!result.ok) {
+        submitBtn.disabled = false
+        msg.textContent = result.message
+        return
+      }
+      settingsPage()
+      document.getElementById(result.needsAnonChoice ? 'anon-yes' : 'tu-cuenta')?.focus()
+    }
+  }
+  document.getElementById('anon-yes')?.addEventListener('click', async () => {
+    await syncClient.resolveAnonProgress(true)
+    settingsPage()
+  })
+  document.getElementById('anon-no')?.addEventListener('click', async () => {
+    await syncClient.resolveAnonProgress(false)
+    settingsPage()
+  })
+  document.getElementById('anon-cancel')?.addEventListener('click', () => {
+    syncClient.cancelPendingLogin()
+    settingsPage()
+  })
+  document.getElementById('sync-now')?.addEventListener('click', async () => {
+    const btn = $<HTMLButtonElement>('sync-now')
+    btn.disabled = true
+    await syncClient.syncNow()
+    if (document.getElementById('sync-now')) settingsPage()
+  })
+  document.getElementById('logout-btn')?.addEventListener('click', async () => {
+    const res = await syncClient.logout(false)
+    if (!res.ok) {
+      const warn = $('logout-warn')
+      warn.textContent = res.message
+      warn.hidden = false
+      $('logout-confirm-actions').hidden = false
+      $('logout-cancel').focus()
+      return
+    }
+    settingsPage()
+  })
+  document.getElementById('logout-force')?.addEventListener('click', async () => {
+    await syncClient.logout(true)
+    settingsPage()
+  })
+  document.getElementById('logout-cancel')?.addEventListener('click', () => {
+    $('logout-warn').hidden = true
+    $('logout-confirm-actions').hidden = true
+  })
+
   $('copy').onclick = async () => {
     const text = JSON.stringify(store.progress)
     try {
@@ -858,15 +1006,20 @@ function settingsPage() {
   }
   let armed = false
   $('wipe').onclick = () => {
+    const signedIn = Boolean(syncClient.getSession())
     if (!armed) {
       armed = true
-      $('wipe').textContent = '¿Seguro? Borrar todo'
+      $('wipe').textContent = signedIn ? '¿Seguro? También se borrará en tu cuenta' : '¿Seguro? Borrar todo'
       return
     }
     store.clearProgress()
     armed = false
     $('wipe').textContent = 'Borrar progreso'
-    saved.textContent = 'Progreso borrado.'
+    saved.textContent = signedIn ? 'Progreso borrado en este dispositivo y pendiente de borrar en tu cuenta.' : 'Progreso borrado.'
+  }
+  if (focusAccount) {
+    document.getElementById('tu-cuenta')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    document.getElementById(session ? 'sync-now' : 'login-user')?.focus({ preventScroll: true })
   }
 }
 
@@ -903,7 +1056,8 @@ function route() {
   } else if (i >= 0) maybeUnmount = lessonPage(LESSONS[i], i)
   else if (hash === 'canciones') maybeUnmount = songsPage()
   else if (hash === 'album') maybeUnmount = albumPage()
-  else if (hash === 'ajustes') settingsPage()
+  else if (hash === 'ajustes') settingsPage(false)
+  else if (hash === 'cuenta') settingsPage(true)
   else if (hash === 'empezar') welcome()
   else if (hash === 'afinar') unmount = calibration()
   else maybeUnmount = home()
@@ -914,15 +1068,39 @@ function route() {
 
   if (/^nivel-\d+$/.test(hash)) {
     document.getElementById(hash)?.scrollIntoView({ behavior: 'smooth' })
-  } else {
+  } else if (hash !== 'cuenta') {
     window.scrollTo(0, 0)
   }
 }
 
 window.addEventListener('hashchange', route)
 route()
+initSyncBindings(
+  () => {
+    // Nunca interrumpir la pantalla de práctica al cambiar el estado de sincronización.
+    if (document.documentElement.classList.contains('playing')) return
+    const statusEl = document.getElementById('sync-status')
+    if (statusEl) {
+      const snap = syncClient.snapshot()
+      statusEl.className = `sync-status is-${snap.kind}`
+      statusEl.textContent = formatSyncStatus(snap, settings.kidMode)
+    }
+    const hash = location.hash.slice(1)
+    if (hash === 'ajustes' || hash === 'cuenta') {
+      const loginActive = document.activeElement?.closest('#login-form')
+      if (!loginActive) {
+        const snap = syncClient.snapshot()
+        const authMsg = document.getElementById('auth-msg')
+        if (authMsg && snap.kind === 'expired') authMsg.textContent = formatSyncStatus(snap, settings.kidMode)
+      }
+    }
+  },
+  () => {
+    if (['', '#inicio', '#canciones', '#album'].includes(location.hash)) route()
+  },
+)
 void store.connectCloud(() => {
-  if (['', '#inicio', '#canciones'].includes(location.hash)) route()
+  if (['', '#inicio', '#canciones', '#album'].includes(location.hash)) route()
 })
 
 if (import.meta.env.PROD && import.meta.env.MODE !== 'artifact' && 'serviceWorker' in navigator) {

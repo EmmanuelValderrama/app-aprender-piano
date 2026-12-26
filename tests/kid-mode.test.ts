@@ -183,4 +183,40 @@ describe('off mode unchanged and kid rendering helpers', () => {
     expect(speakSpanish('Hola')).toBe(false)
     expect(() => stopSpeech()).not.toThrow()
   })
+
+  it('uses a fixed light background with sufficient contrast (not var(--bg)) for kid-mode white-key markers', () => {
+    const luminance = (hex: string) => {
+      const clean = hex.replace('#', '')
+      const channels = [0, 2, 4].map((i) => {
+        const c = parseInt(clean.slice(i, i + 2), 16) / 255
+        return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4)
+      })
+      return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2]
+    }
+    const contrast = (a: string, b: string) => {
+      const l1 = luminance(a)
+      const l2 = luminance(b)
+      return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05)
+    }
+
+    const notes = melody('R C4 L E3')
+    const views = [
+      keyboardSvg(notes, 'do', { kidMode: true }),
+      keyboardSvg(notes, 'do', { kidMode: true, fullRange: [36, 96] }),
+    ]
+    for (const svg of views) {
+      expect(svg).not.toContain('var(--bg)')
+      const match = svg.match(/<rect[^>]*stroke="#000807"[^>]*stroke-width="2\.2"[^>]*\/>\s*<text[^>]*fill="(#[0-9a-fA-F]{6})"/)
+      expect(match).not.toBeNull()
+      const fillMatch = match![0].match(/fill="(#[0-9a-fA-F]{6})"/)
+      expect(fillMatch).not.toBeNull()
+      const bg = fillMatch![1].toLowerCase()
+      const fg = match![1].toLowerCase()
+      expect(bg).toBe('#fbf9ff')
+      expect(fg).toBe('#000807')
+      expect(contrast(bg, fg)).toBeGreaterThanOrEqual(4.5)
+    }
+
+    expect(pianoMiniMapSvg([48, 72], 61, 'do', false, true)).not.toContain('var(--bg)')
+  })
 })
