@@ -19,6 +19,8 @@ export type Settings = {
   reviews: Record<string, boolean[]>
   /** Cantidad de teclas del piano del usuario (49, 61, 76 u 88). */
   pianoSize: PianoSize
+  /** Modo niño (6 a 10 años): apagado por defecto. */
+  kidMode: boolean
 }
 export type Score = { accuracy: number; at: number }
 export type Progress = { scores: Record<string, Score>; days: string[]; resetAt: number }
@@ -35,6 +37,7 @@ const DEFAULTS: Settings = {
   guidedMode: true,
   reviews: {},
   pianoSize: DEFAULT_PIANO_SIZE,
+  kidMode: false,
 }
 const SETTINGS_KEY = 'piano-ajustes'
 const PROGRESS_KEY = 'piano-progreso'
@@ -97,12 +100,18 @@ export function streak(days: string[], today = new Date()) {
   return length
 }
 
-const loadedSettings = read(SETTINGS_KEY) as Partial<Settings> | null
-export const settings: Settings = {
-  ...DEFAULTS,
-  ...loadedSettings,
-  pianoSize: cleanPianoSize(loadedSettings?.pianoSize),
+export function migrateSettings(raw: unknown): Settings {
+  const input = (raw && typeof raw === 'object' ? raw : {}) as Partial<Settings>
+  return {
+    ...DEFAULTS,
+    ...input,
+    pianoSize: cleanPianoSize(input.pianoSize),
+    kidMode: input.kidMode === true,
+  }
 }
+
+const loadedSettings = read(SETTINGS_KEY)
+export const settings: Settings = migrateSettings(loadedSettings)
 export let progress: Progress = cleanProgress(read(PROGRESS_KEY))
 
 export function saveSettings(change: Partial<Settings>) {

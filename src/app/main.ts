@@ -1,3 +1,4 @@
+import { earnedStickerIds, KID_ROUTINE, KID_REVIEW_CHECKLIST } from '../content/kids'
 import { LESSONS, type Lesson, LEVELS, PRACTICE_ROUTINE, REVIEW_CHECKLIST } from '../content/lessons'
 import { SONGS, type SongEntry } from '../content/songs'
 import { starsFor } from '../engine/session'
@@ -13,6 +14,7 @@ import {
   visibleZoneInPiano,
 } from '../render/keys'
 import * as store from '../storage/store'
+import { type MascotMood, mascotSvg, stickerSvg } from './mascot'
 import { mountPractice } from './practice'
 import {
   escapeHtml,
@@ -25,6 +27,7 @@ import {
   staffSvg,
   stars,
 } from './ui'
+import { hasSpanishVoice, isSpeaking, onVoicesChange, setMicActiveForVoice, speakSpanish, stopSpeech } from './voice'
 import './style.css'
 
 const app = document.getElementById('app')!
@@ -40,7 +43,10 @@ const LEVEL_ICON: Record<number, IconName> = {
   6: 'compass',
 }
 
-const unitLabel = (unit: Lesson) => (unit.kind === 'test' ? unit.code : `${unit.code} · ${unit.short}`)
+const unitLabel = (unit: Lesson) => {
+  if (settings.kidMode && unit.kid) return unit.kid.short
+  return unit.kind === 'test' ? unit.code : `${unit.code} · ${unit.short}`
+}
 
 const scoreStars = (id: string) => {
   const score = store.progress.scores[id]
@@ -72,31 +78,92 @@ const nextSongEntry = (): { song: SongEntry; reason: string } => {
   return { song: lowest, reason: `Mejor marca: ${scores[lowest.id]?.accuracy ?? 0} %` }
 }
 
+const voiceButtonHtml = (speakText: string, id = 'voice-btn') =>
+  `<button type="button" id="${id}" class="voice-btn" data-speak="${escapeHtml(speakText)}" aria-pressed="${isSpeaking()}" ${
+    hasSpanishVoice() ? '' : 'hidden'
+  }>${icon(isSpeaking() ? 'stop' : 'speaker')}<span>${isSpeaking() ? 'Parar' : 'Escuchar'}</span></button>`
+
+const mascotBarHtml = (mood: MascotMood, text: string, speakText = text) =>
+  `<div class="mascot-bar">
+    ${mascotSvg(mood, 76)}
+    <div class="mascot-bubble">
+      <p>${escapeHtml(text)}</p>
+      ${voiceButtonHtml(speakText)}
+    </div>
+  </div>`
+
+function bindVoiceButtons(root: HTMLElement): () => void {
+  const sync = () => {
+    const available = hasSpanishVoice()
+    const speaking = isSpeaking()
+    root.querySelectorAll<HTMLButtonElement>('.voice-btn').forEach((btn) => {
+      btn.hidden = !available
+      btn.setAttribute('aria-pressed', String(speaking))
+      btn.innerHTML = `${icon(speaking ? 'stop' : 'speaker')}<span>${speaking ? 'Parar' : 'Escuchar'}</span>`
+    })
+  }
+  root.querySelectorAll<HTMLButtonElement>('.voice-btn').forEach((btn) => {
+    btn.onclick = () => {
+      if (isSpeaking()) {
+        stopSpeech()
+      } else {
+        speakSpanish(btn.dataset.speak ?? '')
+      }
+      sync()
+    }
+  })
+  sync()
+  return onVoicesChange(sync)
+}
+
+function toggleKidMode() {
+  stopSpeech()
+  saveSettings({ kidMode: !settings.kidMode })
+  route()
+}
+
 const nav = (current: string) => {
+  const kid = settings.kidMode
+  const links: [string, string][] = kid
+    ? [
+        ['inicio', 'Camino'],
+        ['canciones', 'Canciones'],
+        ['album', 'Álbum'],
+        ['ajustes', 'Ajustes'],
+      ]
+    : [
+        ['inicio', 'Camino'],
+        ['canciones', 'Canciones'],
+        ['ajustes', 'Ajustes'],
+      ]
   const run = store.streak(store.progress.days)
   const starsCount = totalStars()
   return `
   <nav class="top">
     <a class="brand" href="#inicio">Teclas</a>
     <div class="nav-links">
-      ${[
-        ['inicio', 'Camino'],
-        ['canciones', 'Canciones'],
-        ['ajustes', 'Ajustes'],
-      ]
+      ${links
         .map(([hash, text]) => `<a href="#${hash}" ${hash === current ? 'aria-current="page"' : ''}>${text}</a>`)
         .join('')}
     </div>
-    <div class="nav-stats" aria-label="Resumen de avance">
-      <span class="stat" title="Días seguidos">${icon('flame')}<b>${run}</b></span>
-      <span class="stat" title="Estrellas ganadas">${stars(1)}<b>${starsCount}</b></span>
-    </div>
+    <button type="button" id="kid-toggle" class="kid-toggle" aria-pressed="${kid}">${
+      kid ? 'Modo niño: sí' : 'Modo niño'
+    }</button>
+    ${
+      kid
+        ? ''
+        : `<div class="nav-stats" aria-label="Resumen de avance">
+            <span class="stat" title="Días seguidos">${icon('flame')}<b>${run}</b></span>
+            <span class="stat" title="Estrellas ganadas">${stars(1)}<b>${starsCount}</b></span>
+          </div>`
+    }
   </nav>`
 }
 
 // ---- Inicio: Camino estilo Duolingo ----
 
 function home() {
+  const kid = settings.kidMode
   const { scores, days } = store.progress
   const done = LESSONS.filter((l) => scores[l.id]).length
   const total = LESSONS.length
@@ -129,6 +196,7 @@ function home() {
         const mainIcon = unit.kind === 'test' ? icon('trophy') : completed ? icon('check') : icon(lvIconName)
         const lockBadge = locked ? `<span class="node-lock-badge" aria-hidden="true">${icon('lock')}</span>` : ''
         const labelText = unitLabel(unit)
+        const ariaUnitTitle = kid && unit.kid ? unit.kid.title : unit.title
         const inner = `
           <span class="node-disc">
             ${active ? '<span class="node-ring" aria-hidden="true"></span>' : ''}
@@ -136,20 +204,24 @@ function home() {
             ${lockBadge}
           </span>
           <span class="node-meta">
-            ${active ? '<em class="node-pill">Siguiente</em>' : ''}
+            ${active ? `<em class="node-pill">${kid ? '¡Sigue!' : 'Siguiente'}</em>` : ''}
             <b>${escapeHtml(labelText)}</b>
-            ${completed ? scoreStars(unit.id) : locked ? '<small>Bloqueada</small>' : unit.kind === 'test' ? '' : `<small>${escapeHtml(unit.short === labelText ? '' : '')}</small>`}
+            ${completed ? scoreStars(unit.id) : locked ? '<small>Bloqueada</small>' : ''}
           </span>`
 
         if (locked) {
           return `<li class="step offset-${offset} ${unit.kind === 'test' ? 'is-test' : ''}">
-            <button type="button" class="node ${stateClass}" data-locked-msg="Completa la unidad anterior para desbloquear ${escapeHtml(unit.code)}." aria-disabled="true">
+            <button type="button" class="node ${stateClass}" data-locked-msg="${
+              kid
+                ? `Termina la lección de antes para abrir ${escapeHtml(labelText)}.`
+                : `Completa la unidad anterior para desbloquear ${escapeHtml(unit.code)}.`
+            }" aria-disabled="true">
               ${inner}
             </button>
           </li>`
         }
         return `<li class="step offset-${offset} ${unit.kind === 'test' ? 'is-test' : ''}">
-          <a class="node ${stateClass}" href="#${unit.id}" aria-label="${escapeHtml(labelText)}: ${escapeHtml(unit.title)}">
+          <a class="node ${stateClass}" href="#${unit.id}" aria-label="${escapeHtml(labelText)}: ${escapeHtml(ariaUnitTitle)}">
             ${inner}
           </a>
         </li>`
@@ -158,7 +230,7 @@ function home() {
 
     const repHtml = repertoire.length
       ? `<div class="level-rep">
-          <h3>Repertorio del Nivel ${level.number}</h3>
+          <h3>${kid ? `Canciones del Nivel ${level.number}` : `Repertorio del Nivel ${level.number}`}</h3>
           <div class="rep-grid">${repertoire
             .map(
               (s) => `<a class="rep-card" href="#cancion-${s.id}">
@@ -170,20 +242,67 @@ function home() {
         </div>`
       : ''
 
+    const lvTitle = kid && level.kid ? level.kid.title : level.title
+    const lvGoal = kid && level.kid ? level.kid.goal : level.goal
+
     return `<section class="level-block level-${level.number} ${levelUnlocked ? '' : 'level-locked'}" id="${level.id}">
       <header class="level-banner">
         <div class="level-badge" aria-hidden="true">${icon(lvIconName)}</div>
         <div class="level-info">
           <span class="level-kicker">Nivel ${level.number} de ${LEVELS.length}</span>
-          <h2>${escapeHtml(level.title)}</h2>
-          <p>${escapeHtml(level.goal)}</p>
+          <h2>${escapeHtml(lvTitle)}</h2>
+          <p>${escapeHtml(lvGoal)}</p>
         </div>
-        <div class="level-count"><strong>${levelDone}/${level.units.length}</strong><small>completadas</small></div>
+        ${kid ? '' : `<div class="level-count"><strong>${levelDone}/${level.units.length}</strong><small>completadas</small></div>`}
       </header>
       <ol class="duo-path" aria-label="Unidades del Nivel ${level.number}">${nodes}</ol>
       ${repHtml}
     </section>`
   }).join('')
+
+  if (kid) {
+    const heroHeading = next ? (next.kid?.title ?? next.title) : '¡Terminaste todos los niveles!'
+    const heroGreeting = next
+      ? next.kid?.mascot ?? '¡Vamos a tocar el piano!'
+      : '¡Qué increíble! Ganaste todos los stickers del álbum.'
+    const shortRoutine = KID_ROUTINE.map(
+      (r, i) => `<li class="r-item r-${i}"><b>${r.minutes} min</b><span>${escapeHtml(r.activity)}</span></li>`,
+    ).join('')
+    const primaryHref = settings.ready ? (next ? `#${next.id}` : '#album') : '#empezar'
+    const primaryLabel = !settings.ready ? '¡Empezar!' : next ? '¡Vamos!' : 'Ver mis stickers'
+
+    app.innerHTML = `${nav('inicio')}
+      <main>
+        <section class="hero duo-hero kid-hero">
+          <div class="wrap kid-hero-inner">
+            ${mascotBarHtml(next ? 'greet' : 'celebrate', heroGreeting)}
+            <h1>${escapeHtml(heroHeading)}</h1>
+            <div class="actions hero-actions">
+              <a class="button primary" href="${primaryHref}">${primaryLabel}</a>
+            </div>
+          </div>
+        </section>
+
+        <div class="wrap kid-camino">
+          <section class="kid-routine-card" aria-label="Tu ratito de piano">
+            <h2>Tu ratito de hoy (8 min)</h2>
+            <ul class="routine-list">${shortRoutine}</ul>
+          </section>
+          <p id="lock-toast" class="lock-toast" role="status" hidden></p>
+          ${pathHtml}
+        </div>
+      </main>`
+
+    const toast = document.getElementById('lock-toast')!
+    app.querySelectorAll<HTMLButtonElement>('[data-locked-msg]').forEach((btn) => {
+      btn.onclick = () => {
+        toast.textContent = btn.dataset.lockedMsg ?? ''
+        toast.hidden = false
+        toast.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+      }
+    })
+    return bindVoiceButtons(app)
+  }
 
   const routineList = PRACTICE_ROUTINE.map(
     (r, i) => `<li class="r-item r-${i}"><b>${r.minutes} min</b><span>${escapeHtml(r.activity)}</span></li>`,
@@ -288,41 +407,89 @@ function contour(notes: SongEntry['notes']) {
 }
 
 function songsPage() {
+  const kid = settings.kidMode
   const groups = [2, 3, 4, 5]
     .map((num) => {
       const lv = LEVELS.find((l) => l.number === num)!
       const list = SONGS.filter((s) => s.levelNum === num)
       return `<section class="song-group">
-        <h2>Nivel ${num}: ${escapeHtml(lv.title)}</h2>
+        <h2>Nivel ${num}: ${escapeHtml(kid && lv.kid ? lv.kid.title : lv.title)}</h2>
         <ul class="songs">${list.map(songRow).join('')}</ul>
       </section>`
     })
     .join('')
-  app.innerHTML = `${nav('canciones')}<main class="wrap"><h1>Repertorio</h1>
-    <p>Las 12 piezas del plan de estudio, organizadas por nivel en arreglos listos para practicar.</p>${groups}</main>`
+  app.innerHTML = `${nav('canciones')}<main class="wrap">
+    ${kid ? mascotBarHtml('greet', '¡Elige una canción y diviértete tocando!') : ''}
+    <h1>${kid ? 'Canciones' : 'Repertorio'}</h1>
+    <p>${kid ? 'Toca estas melodías despacito y a tu ritmo.' : 'Las 12 piezas del plan de estudio, organizadas por nivel en arreglos listos para practicar.'}</p>${groups}</main>`
+  return kid ? bindVoiceButtons(app) : undefined
+}
+
+// ---- Álbum de stickers (calculado desde el progreso ya guardado) ----
+
+function albumPage() {
+  const earned = earnedStickerIds(store.progress.scores)
+  const count = earned.size
+  const mood: MascotMood = count > 0 ? 'celebrate' : 'greet'
+  const message =
+    count === 0
+      ? '¡Termina tu primera lección para ganar un sticker!'
+      : count === LESSONS.length
+        ? '¡Completaste todo el álbum! ¡Qué artista!'
+        : `¡Ya ganaste ${count} ${count === 1 ? 'sticker' : 'stickers'}! Sigue jugando para llenar el álbum.`
+
+  const cards = LESSONS.map((lesson) => {
+    const stk = lesson.kid?.sticker
+    if (!stk) return ''
+    const has = earned.has(stk.id)
+    return `<li class="sticker-card ${has ? 'is-earned' : ''}">
+      ${stickerSvg(stk.motif, stk.color, has, stk.name)}
+      <b>${has ? escapeHtml(stk.name) : escapeHtml(lesson.kid?.short ?? lesson.short)}</b>
+      <small>${has ? '¡Ganado!' : 'Por ganar'}</small>
+    </li>`
+  }).join('')
+
+  app.innerHTML = `${nav('album')}
+    <main class="wrap album-page">
+      ${mascotBarHtml(mood, message)}
+      <h1>Álbum de stickers</h1>
+      <div class="actions"><a class="button primary" href="#inicio">Ir al camino</a></div>
+      <ul class="sticker-grid" aria-label="Stickers del plan">${cards}</ul>
+    </main>`
+  return bindVoiceButtons(app)
 }
 
 // ---- Unidad / Prueba ----
 
 function lessonPage(lesson: Lesson, globalIdx: number) {
+  const kid = settings.kidMode
+  const kidText = kid ? lesson.kid : undefined
   const level = LEVELS.find((lv) => lv.number === lesson.level)!
+  const lvTitle = kid && level.kid ? level.kid.title : level.title
   const locked = isLocked(globalIdx)
   const quizAnswers = new Map<number, number>()
   const checks = store.getReviewChecks(lesson.id)
+  const displayTitle = kidText ? kidText.title : lesson.title
+  const displaySummary = kidText ? kidText.summary : lesson.summary
+  const displayTips = kidText ? kidText.tips : lesson.tips
+  const checklist = kid ? KID_REVIEW_CHECKLIST : REVIEW_CHECKLIST
 
   const quizHtml = lesson.quiz?.length
     ? `<section class="quiz-box" aria-label="Comprobación rápida">
-        <h2>Comprobación rápida</h2>
+        <h2>${kid ? 'Preguntitas rápidas' : 'Comprobación rápida'}</h2>
         <div class="quiz-list">${lesson.quiz
-          .map(
-            (q, qi) => `<article class="quiz-card" data-q="${qi}">
-              <p class="quiz-q"><b>${qi + 1}.</b> ${escapeHtml(q.question)}</p>
-              <div class="quiz-opts">${q.options
+          .map((q, qi) => {
+            const kq = kidText?.quiz?.[qi]
+            const qText = kq ? kq.question : q.question
+            const qOpts = kq ? kq.options : q.options
+            return `<article class="quiz-card" data-q="${qi}">
+              <p class="quiz-q"><b>${qi + 1}.</b> ${escapeHtml(qText)}</p>
+              <div class="quiz-opts">${qOpts
                 .map((opt, oi) => `<button type="button" data-q="${qi}" data-o="${oi}">${escapeHtml(opt)}</button>`)
                 .join('')}</div>
               <p class="quiz-feedback" id="qf-${qi}" hidden></p>
-            </article>`,
-          )
+            </article>`
+          })
           .join('')}</div>
       </section>`
     : ''
@@ -330,11 +497,13 @@ function lessonPage(lesson: Lesson, globalIdx: number) {
   const reviewHtml =
     lesson.kind === 'test'
       ? `<section class="review-box">
-          <h2>Revisión de avance (Nivel ${level.number})</h2>
-          <p>Grábate tocando y comprueba estos puntos antes de dar por superado el nivel:</p>
-          <div class="review-list">${REVIEW_CHECKLIST.map(
-            (item, i) => `<label class="check"><input type="checkbox" data-review="${i}" ${checks[i] ? 'checked' : ''}> <span>${escapeHtml(item)}</span></label>`,
-          ).join('')}</div>
+          <h2>${kid ? `Así te fue (Nivel ${level.number})` : `Revisión de avance (Nivel ${level.number})`}</h2>
+          <p>${kid ? 'Marca lo que lograste hoy:' : 'Grábate tocando y comprueba estos puntos antes de dar por superado el nivel:'}</p>
+          <div class="review-list">${checklist
+            .map(
+              (item, i) => `<label class="check"><input type="checkbox" data-review="${i}" ${checks[i] ? 'checked' : ''}> <span>${escapeHtml(item)}</span></label>`,
+            )
+            .join('')}</div>
           <p class="pain-note">Si algo duele, para y revisa la postura.</p>
         </section>`
       : ''
@@ -360,23 +529,32 @@ function lessonPage(lesson: Lesson, globalIdx: number) {
           showFull ? 'Ver zona ampliada' : 'Ver piano completo'
         }</button>
       </div>
-      ${pianoMiniMapSvg(zoomedRange, settings.pianoSize, settings.naming, false)}
+      ${pianoMiniMapSvg(zoomedRange, settings.pianoSize, settings.naming, false, kid)}
       ${rangeWarning}
     </div>
     <div class="keys-scroll" tabindex="0" aria-label="${
       showFull ? 'Teclado completo desplazable' : 'Zona ampliada del teclado'
     }">
-      ${keyboardSvg(allNotes, settings.naming, showFull ? { fullRange, highlightRange: zoomedRange } : {})}
+      ${keyboardSvg(allNotes, settings.naming, showFull ? { fullRange, highlightRange: zoomedRange, kidMode: kid } : { kidMode: kid })}
     </div>`
 
   const nextAvailable = LESSONS[nextIndex()]
+  const spokenLesson = kidText ? `${kidText.mascot} ${kidText.summary} ${kidText.tips.join(' ')}` : ''
+  const stickerBanner =
+    kid && kidText
+      ? `<div class="unit-sticker-pill">${stickerSvg(kidText.sticker.motif, kidText.sticker.color, Boolean(store.progress.scores[lesson.id]), kidText.sticker.name)}<span>${
+          store.progress.scores[lesson.id] ? `Ganaste: ${escapeHtml(kidText.sticker.name)}` : `Sticker: ${escapeHtml(kidText.sticker.name)}`
+        }</span></div>`
+      : ''
 
   app.innerHTML = `${nav('inicio')}
     <main>
       <section class="lesson-head"><div class="wrap">
-        <p class="unit-kicker"><a href="#${level.id}">Nivel ${level.number}: ${escapeHtml(level.title)}</a> · ${escapeHtml(lesson.code)} ${scoreStars(lesson.id)}</p>
-        <h1>${escapeHtml(lesson.title)}</h1>
-        <p class="unit-summary">${escapeHtml(lesson.summary)}</p>
+        <p class="unit-kicker"><a href="#${level.id}">Nivel ${level.number}: ${escapeHtml(lvTitle)}</a> · ${escapeHtml(lesson.code)} ${scoreStars(lesson.id)}</p>
+        <h1>${escapeHtml(displayTitle)}</h1>
+        <p class="unit-summary">${escapeHtml(displaySummary)}</p>
+        ${kid && kidText ? mascotBarHtml(store.progress.scores[lesson.id] ? 'celebrate' : 'encourage', kidText.mascot, spokenLesson) : ''}
+        ${stickerBanner}
         ${staffHtml}
         <div id="lesson-keys-area" class="keys-area">${renderKeysArea()}</div>
       </div></section>
@@ -384,20 +562,24 @@ function lessonPage(lesson: Lesson, globalIdx: number) {
         ${
           locked && nextAvailable
             ? `<div class="lock-banner">
-                <p>En el modo guiado, primero completa <b>${escapeHtml(nextAvailable.code)} · ${escapeHtml(nextAvailable.title)}</b>.</p>
+                <p>${
+                  kid
+                    ? `Primero prueba <b>${escapeHtml(nextAvailable.kid?.short ?? nextAvailable.short)}</b> para abrir esta.`
+                    : `En el modo guiado, primero completa <b>${escapeHtml(nextAvailable.code)} · ${escapeHtml(nextAvailable.title)}</b>.`
+                }</p>
                 <div class="actions">
-                  <a class="button primary" href="#${nextAvailable.id}">Ir a ${escapeHtml(nextAvailable.code)}</a>
+                  <a class="button primary" href="#${nextAvailable.id}">Ir a ${escapeHtml(kid ? nextAvailable.kid?.short ?? nextAvailable.code : nextAvailable.code)}</a>
                   <button type="button" id="unlock-all">Desbloquear todo el plan</button>
                 </div>
               </div>`
             : ''
         }
         <div class="lesson">
-          <ul class="tips">${lesson.tips.map((t) => `<li>${escapeHtml(t)}</li>`).join('')}</ul>
+          <ul class="tips">${displayTips.map((t) => `<li>${escapeHtml(t)}</li>`).join('')}</ul>
           <div class="exercise-box">
-            <h2>${lesson.exercises.length === 1 ? 'Práctica' : `${lesson.exercises.length} ejercicios`}</h2>
+            <h2>${lesson.exercises.length === 1 ? (kid ? 'A tocar' : 'Práctica') : `${lesson.exercises.length} ejercicios`}</h2>
             <ol>${lesson.exercises.map((e) => `<li>${escapeHtml(e.title)}</li>`).join('')}</ol>
-            <a class="button primary" href="#${lesson.id}-tocar">${lesson.kind === 'test' ? 'Hacer prueba' : 'Tocar ahora'}</a>
+            <a class="button primary" href="#${lesson.id}-tocar">${kid ? (lesson.kind === 'test' ? '¡Hacer reto!' : '¡Tocar!') : lesson.kind === 'test' ? 'Hacer prueba' : 'Tocar ahora'}</a>
           </div>
         </div>
         ${quizHtml}
@@ -445,23 +627,26 @@ function lessonPage(lesson: Lesson, globalIdx: number) {
       const qi = Number(btn.dataset.q)
       const oi = Number(btn.dataset.o)
       const q = lesson.quiz![qi]
+      const kq = kidText?.quiz?.[qi]
+      const explain = kq ? kq.explain : q.explain
       quizAnswers.set(qi, oi)
       const card = btn.closest('.quiz-card')!
       card.querySelectorAll<HTMLButtonElement>('button').forEach((b, j) => {
-        b.classList.remove('correct', 'wrong')
-        if (j === oi) b.classList.add(oi === q.answer ? 'correct' : 'wrong')
+        b.classList.remove('correct', 'wrong', 'kid-try')
+        if (j === oi) b.classList.add(oi === q.answer ? 'correct' : kid ? 'kid-try' : 'wrong')
         if (oi !== q.answer && j === q.answer) b.classList.add('correct')
       })
       const fb = document.getElementById(`qf-${qi}`)!
       fb.hidden = false
-      fb.className = `quiz-feedback ${oi === q.answer ? 'is-ok' : 'is-bad'}`
-      fb.textContent = `${oi === q.answer ? '¡Exacto! ' : 'Casi. '}${q.explain}`
+      fb.className = `quiz-feedback ${oi === q.answer ? 'is-ok' : kid ? 'is-try' : 'is-bad'}`
+      fb.textContent = `${oi === q.answer ? (kid ? '¡Muy bien! ' : '¡Exacto! ') : kid ? '¡Casi! Prueba otra vez. ' : 'Casi. '}${explain}`
     }
   })
 
   app.querySelectorAll<HTMLInputElement>('[data-review]').forEach((box) => {
     box.onchange = () => store.setReviewCheck(lesson.id, Number(box.dataset.review), box.checked)
   })
+  return kid ? bindVoiceButtons(app) : undefined
 }
 
 // ---- Primera vez ----
@@ -508,7 +693,7 @@ function calibration() {
   app.innerHTML = `${nav('')}
     <main class="wrap narrow"><h1>Toca el Do central</h1>
       <p>Así la app comprueba que te oye y se adapta a la afinación de tu piano. Es la tecla blanca a la izquierda del grupo de dos negras más cercano al centro.</p>
-      ${keyboardSvg(LESSONS[0].exercises[0].notes, settings.naming)}
+      ${keyboardSvg(LESSONS[0].exercises[0].notes, settings.naming, { kidMode: settings.kidMode })}
       <p id="heard" class="heard" aria-live="polite">El navegador te pedirá permiso para usar el micrófono.</p>
       <div class="level" hidden><i></i></div>
       <div class="actions"><button id="listen" class="primary">Encender micrófono</button>
@@ -519,6 +704,7 @@ function calibration() {
   document.getElementById('skip')!.onclick = () => saveSettings({ ready: true })
 
   const stop = () => {
+    setMicActiveForVoice(false)
     input?.close()
     input = null
     cancelAnimationFrame(frame)
@@ -531,6 +717,8 @@ function calibration() {
   }
   button.onclick = async () => {
     button.disabled = true
+    stopSpeech()
+    setMicActiveForVoice(true)
     try {
       const opened = await openInput(
         'mic',
@@ -560,12 +748,16 @@ function calibration() {
           button.disabled = false
         },
       )
-      if (closed) return opened.close()
+      if (closed) {
+        setMicActiveForVoice(false)
+        return opened.close()
+      }
       input = opened
       level.hidden = false
       status.textContent = `Toca el Do central ${NEEDED} veces, dejando que suene.`
       meter()
     } catch (error) {
+      setMicActiveForVoice(false)
       if (closed) return
       status.textContent = (error as Error).message
       button.disabled = false
@@ -586,6 +778,11 @@ function settingsPage() {
       .join('')}</select></label>`
   app.innerHTML = `${nav('ajustes')}
     <main class="wrap narrow"><h1>Ajustes</h1>
+      <div class="row"><span>Modo niño<small>Para 6 a 10 años: teclas de colores, frases cortas, voz opcional y álbum de stickers.</small></span>
+        <button type="button" id="kid-toggle-settings" class="kid-toggle ${settings.kidMode ? 'primary' : ''}" aria-pressed="${settings.kidMode}">${
+          settings.kidMode ? 'Activado (apagar)' : 'Activar Modo niño'
+        }</button>
+      </div>
       ${select('guided', 'Avance del plan', settings.guidedMode ? 'guided' : 'free', [
         ['guided', 'Guiado en orden (estilo Duolingo)'],
         ['free', 'Libre (todas desbloqueadas)'],
@@ -615,6 +812,10 @@ function settingsPage() {
     </main>`
   const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
   const saved = $('saved')
+  $('kid-toggle-settings').onclick = () => {
+    toggleKidMode()
+    document.getElementById('kid-toggle-settings')?.focus()
+  }
   $('guided').onchange = (e) => saveSettings({ guidedMode: (e.target as HTMLSelectElement).value === 'guided' })
   $<HTMLSelectElement>('source').onchange = (e) => {
     chooseSource((e.target as HTMLSelectElement).value as Source)
@@ -672,8 +873,11 @@ function settingsPage() {
 // ---- Rutas ----
 
 function route() {
+  stopSpeech()
+  setMicActiveForVoice(false)
   unmount()
   unmount = () => {}
+  document.documentElement.classList.toggle('kid-mode', settings.kidMode)
   const hash = location.hash.slice(1)
   const unitMatch = /^((?:u\d+-\d+|nivel-\d+-prueba))(-tocar)?$/.exec(hash)
   const i = unitMatch ? LESSONS.findIndex((l) => l.id === unitMatch[1]) : -1
@@ -681,6 +885,7 @@ function route() {
   const practicing = Boolean(song || (i >= 0 && unitMatch?.[2]))
   document.documentElement.classList.toggle('playing', practicing)
 
+  let maybeUnmount: void | (() => void) = undefined
   if (song) {
     unmount = mountPractice(app, { id: song.id, title: song.title, exercises: [song], exitHash: '#canciones' })
   } else if (i >= 0 && unitMatch?.[2]) {
@@ -688,17 +893,24 @@ function route() {
     const following = LESSONS[i + 1]
     unmount = mountPractice(app, {
       id: current.id,
-      title: `${current.code}: ${current.title}`,
+      title: settings.kidMode && current.kid ? current.kid.title : `${current.code}: ${current.title}`,
       exercises: current.exercises,
       exitHash: `#${current.id}`,
-      next: following ? { hash: `#${following.id}`, title: unitLabel(following) } : { hash: '#canciones', title: 'repertorio' },
+      next: following ? { hash: `#${following.id}`, title: unitLabel(following) } : { hash: settings.kidMode ? '#album' : '#canciones', title: settings.kidMode ? 'tu álbum' : 'repertorio' },
+      sticker: current.kid?.sticker,
+      kidPrompt: current.kid?.mascot,
     })
-  } else if (i >= 0) lessonPage(LESSONS[i], i)
-  else if (hash === 'canciones') songsPage()
+  } else if (i >= 0) maybeUnmount = lessonPage(LESSONS[i], i)
+  else if (hash === 'canciones') maybeUnmount = songsPage()
+  else if (hash === 'album') maybeUnmount = albumPage()
   else if (hash === 'ajustes') settingsPage()
   else if (hash === 'empezar') welcome()
   else if (hash === 'afinar') unmount = calibration()
-  else home()
+  else maybeUnmount = home()
+  if (typeof maybeUnmount === 'function') unmount = maybeUnmount
+
+  const kidBtn = document.getElementById('kid-toggle')
+  if (kidBtn) kidBtn.onclick = toggleKidMode
 
   if (/^nivel-\d+$/.test(hash)) {
     document.getElementById(hash)?.scrollIntoView({ behavior: 'smooth' })

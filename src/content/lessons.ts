@@ -1,4 +1,5 @@
 import { melody, type Mode, type Song } from '../engine/song'
+import { KID_LESSONS, type KidLessonText, KID_LEVELS, type KidLevelText } from './kids'
 
 export type QuizQuestion = {
   question: string
@@ -25,6 +26,8 @@ export type Lesson = {
   staff?: StaffPreview
   quiz?: QuizQuestion[]
   exercises: Song[]
+  /** Textos breves y cálidos para el Modo niño (6 a 10 años). */
+  kid?: KidLessonText
 }
 
 export type Level = {
@@ -35,6 +38,8 @@ export type Level = {
   testDescription: string
   repertoireIds: string[]
   units: Lesson[]
+  /** Textos breves y cálidos para el Modo niño (6 a 10 años). */
+  kid?: KidLevelText
 }
 
 export const PRACTICE_ROUTINE: { minutes: number; activity: string }[] = [
@@ -957,5 +962,12 @@ export const LEVELS: Level[] = [
     ],
   },
 ]
+
+for (const level of LEVELS) {
+  level.kid = KID_LEVELS[level.number]
+  for (const unit of level.units) {
+    unit.kid = KID_LESSONS[unit.id]
+  }
+}
 
 export const LESSONS: Lesson[] = LEVELS.flatMap((level) => level.units)

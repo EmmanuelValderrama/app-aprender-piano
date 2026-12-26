@@ -359,3 +359,85 @@ legend { float: left; padding: 0; font-size: 15px; }
 @media (max-height: 460px) {
   .practice header { min-height: 50px; padding-block: 1px; }
 }
+
+/* ---- Botón Modo niño (siempre visible en cabecera y Ajustes) ---- */
+.kid-toggle { flex: none; min-height: 40px; padding: 6px 12px; font-size: 14px; font-weight: 800; border-radius: 999px; border: 2px solid var(--ink); background: var(--bg); color: var(--ink); white-space: nowrap; }
+.kid-toggle[aria-pressed='true'] { background: var(--ok); color: var(--ok-ink); }
+
+/* ---- Personaje Coki + voz ---- */
+.mascot-bar { display: flex; align-items: center; gap: 16px; margin: 12px 0 16px; max-width: 720px; }
+.mascot-bar.compact { gap: 12px; margin: 0 0 12px; }
+.mascot { flex: none; height: auto; filter: drop-shadow(0 3px 0 color-mix(in srgb, var(--black) 20%, transparent)); }
+.mascot-bubble { flex: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 14px 18px; border-radius: 16px; border: 2.5px solid var(--ink); background: var(--bg); color: var(--ink); box-shadow: 0 4px 0 var(--rule); }
+.mascot-bubble p { margin: 0; font-size: 18px; font-weight: 700; line-height: 1.35; flex: 1 1 200px; }
+.voice-btn { flex: none; min-height: 56px; padding: 8px 16px; font-size: 16px; font-weight: 800; border-radius: 12px; background: var(--sun); color: var(--ink); border: 2px solid var(--ink); }
+.voice-btn svg { width: 22px; height: 22px; }
+.voice-btn[aria-pressed='true'] { background: var(--ok); color: var(--ok-ink); }
+@media (prefers-reduced-motion: no-preference) {
+  .mascot-greet .mascot-wave { transform-box: fill-box; transform-origin: 50% 85%; animation: coki-wave 1.8s ease-in-out infinite; }
+  .mascot-celebrate .mascot-body { transform-box: fill-box; transform-origin: center bottom; animation: coki-hop 1.4s ease-in-out infinite; }
+  .mascot-celebrate .mascot-sparkles { animation: coki-sparkle 1.6s ease-in-out infinite; }
+}
+@keyframes coki-wave {
+  0%, 100% { transform: rotate(22deg); }
+  50% { transform: rotate(46deg); }
+}
+@keyframes coki-hop {
+  0%, 100% { transform: translateY(0); }
+  45% { transform: translateY(-5px); }
+}
+@keyframes coki-sparkle {
+  0%, 100% { opacity: 1; }
+  50% { opacity: .45; }
+}
+
+/* ---- Modo niño: tipografía y botones grandes (>= 56px), pantalla más simple ---- */
+:root.kid-mode body { font-size: 19px; line-height: 1.5; }
+:root.kid-mode h1 { font-size: clamp(32px, 5.5vw, 48px); }
+:root.kid-mode h2 { font-size: clamp(24px, 3.6vw, 30px); }
+:root.kid-mode button,
+:root.kid-mode .button,
+:root.kid-mode select,
+:root.kid-mode input[type='number'],
+:root.kid-mode .nav-links a,
+:root.kid-mode .quiz-opts button,
+:root.kid-mode .seg span,
+:root.kid-mode .stepper button,
+:root.kid-mode .kid-toggle,
+:root.kid-mode .keys-toggle { min-height: 56px; font-size: 18px; }
+:root.kid-mode .round { width: 56px; height: 56px; }
+:root.kid-mode .stepper button { width: 56px; font-size: 28px; }
+:root.kid-mode .nav-links a { padding: 0 14px; font-weight: 700; }
+:root.kid-mode .top { gap: 10px; flex-wrap: wrap; }
+:root.kid-mode .kid-toggle { margin-left: auto; }
+:root.kid-mode .hero-actions { margin-top: 12px; }
+:root.kid-mode .kid-hero-inner { display: grid; gap: 6px; }
+:root.kid-mode .kid-camino { display: grid; gap: 24px; padding-top: 24px; padding-bottom: 64px; }
+:root.kid-mode .kid-routine-card { max-width: 720px; padding: 18px 22px; border-radius: 16px; border: 2.5px solid var(--ink); background: var(--field); box-shadow: 0 4px 0 var(--rule); }
+:root.kid-mode .kid-routine-card h2 { margin-bottom: 12px; font-size: 22px; }
+:root.kid-mode .kid-routine-card .routine-list { grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; margin: 0; }
+:root.kid-mode .kid-routine-card .r-item { grid-template-columns: 1fr; gap: 4px; font-size: 16px; }
+:root.kid-mode .kid-routine-card .r-item b { width: fit-content; padding: 4px 10px; font-size: 14px; }
+:root.kid-mode .quiz-opts button.kid-try { background: var(--stage); color: var(--ink); border-color: var(--ink); font-weight: 700; }
+:root.kid-mode .quiz-feedback.is-try { color: var(--ink); }
+:root.kid-mode .unit-sticker-pill { display: inline-flex; align-items: center; gap: 10px; margin: 0 0 12px; padding: 6px 14px 6px 6px; border-radius: 999px; background: var(--bg); border: 2px solid var(--ink); font-size: 16px; font-weight: 800; }
+:root.kid-mode .unit-sticker-pill .sticker-svg { width: 42px; height: 42px; }
+:root.kid-mode .reward-sticker { display: grid; justify-items: center; gap: 8px; margin: 12px 0; }
+:root.kid-mode .reward-sticker .sticker-svg { width: 88px; height: 88px; }
+:root.kid-mode .reward-sticker b { font-size: 20px; }
+
+/* ---- Álbum de stickers ---- */
+.album-page { display: grid; gap: 20px; padding-bottom: 64px; }
+.sticker-grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(136px, 1fr)); gap: 14px; }
+.sticker-card { display: grid; justify-items: center; gap: 6px; padding: 14px 10px; text-align: center; border-radius: 16px; border: 2px dashed var(--rule); background: var(--field); }
+.sticker-card.is-earned { border-style: solid; border-color: var(--ink); background: var(--bg); box-shadow: 0 4px 0 var(--rule); }
+.sticker-svg { width: 76px; height: 76px; display: block; }
+.sticker-card b { font-size: 15px; line-height: 1.2; }
+.sticker-card small { font-size: 13px; color: var(--soft); }
+.sticker-card.is-earned small { color: var(--ink); font-weight: 700; }
+
+@media (max-width: 640px) {
+  .mascot-bar { flex-direction: column; align-items: flex-start; gap: 10px; }
+  .mascot-bubble { width: 100%; }
+  .sticker-grid { grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 10px; }
+}

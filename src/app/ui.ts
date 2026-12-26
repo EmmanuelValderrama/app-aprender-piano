@@ -9,6 +9,7 @@ import {
   type PianoSize,
   visibleZoneInPiano,
 } from '../render/keys'
+import { noteColorStyle } from '../render/note-colors'
 
 export const escapeHtml = (text: string) =>
   text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
@@ -30,6 +31,9 @@ const PATHS = {
   wave: 'M2 12c2.5-5 5-5 7.5 0s5 5 7.5 0 3.5-3 5 0',
   compass: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zm3.5 5.5l-2 5-5 2 2-5 5-2z',
   target: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zm0 4a5 5 0 1 0 0 10 5 5 0 0 0 0-10zm0 4a1 1 0 1 0 0 2 1 1 0 0 0 0-2z',
+  speaker: 'M11 5L6 9H3v6h3l5 4V5zM15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13',
+  stop: 'M7 7h10v10H7z',
+  sticker: 'M12 3l2.6 5.3 5.9.9-4.2 4.1 1 5.8L12 16.3 6.7 19.1l1-5.8-4.2-4.1 5.9-.9z',
 }
 
 export type IconName = keyof typeof PATHS
@@ -87,6 +91,7 @@ export function pianoMiniMapSvg(
   pianoSize: PianoSize,
   naming: Naming,
   compact = false,
+  kidMode = false,
 ): string {
   const pianoRange = PIANO_RANGES[pianoSize]
   const [pianoLow, pianoHigh] = pianoRange
@@ -120,6 +125,15 @@ export function pianoMiniMapSvg(
       .map((k) => {
         const inZone = zone ? k.midi >= zone[0] && k.midi <= zone[1] : false
         const h = black ? keyH * 0.62 : keyH
+        if (kidMode) {
+          const nc = noteColorStyle(k.midi)
+          const op = inZone ? 1 : 0.45
+          if (black) {
+            return `<rect x="${k.x}" y="${topPad}" width="${Math.max(1.2, k.width)}" height="${h}" fill="${nc.fill}" opacity="${op}"/>
+                    <rect x="${k.x + 0.5}" y="${topPad + h - 4}" width="${Math.max(1, k.width - 1)}" height="3" fill="${nc.baseFill}" opacity="${op}"/>`
+          }
+          return `<rect x="${k.x}" y="${topPad}" width="${Math.max(1.2, k.width)}" height="${h}" fill="${nc.fill}" opacity="${op}" stroke="var(--ink)" stroke-width="0.7"/>`
+        }
         const fill = black
           ? inZone
             ? 'var(--black)'
@@ -140,7 +154,7 @@ export function pianoMiniMapSvg(
         const triY = topPad - 2
         const triSize = compact ? 5 : 6.5
         const textAnchor = cx < 60 ? 'start' : cx > width - 60 ? 'end' : 'middle'
-        return `<rect x="${middleC.x + 0.4}" y="${topPad}" width="${Math.max(2, middleC.width - 0.8)}" height="${keyH}" fill="var(--right)" opacity="0.55"/>
+        return `${kidMode ? '' : `<rect x="${middleC.x + 0.4}" y="${topPad}" width="${Math.max(2, middleC.width - 0.8)}" height="${keyH}" fill="var(--right)" opacity="0.55"/>`}
                 <polygon class="minimap-c-shape" points="${cx},${triY} ${cx - triSize},${triY - triSize * 1.1} ${cx + triSize},${triY - triSize * 1.1}" fill="var(--ink)"/>
                 <text class="minimap-c-label" x="${cx}" y="${compact ? 7.5 : 11}" text-anchor="${textAnchor}" font-size="${compact ? 9.5 : 12}" font-weight="800">${labelText}</text>`
       })()
@@ -152,7 +166,7 @@ export function pianoMiniMapSvg(
     : 'La zona mostrada queda fuera del rango del piano.'
   const aria = `Mapa de tu piano completo de ${pianoSize} teclas (de ${fullName(pianoLow)} a ${fullName(pianoHigh)}). ${zoneDesc} Do central marcado en el ${cGroup}.º grupo de dos teclas negras.`
 
-  return `<svg class="minimap-svg ${compact ? 'is-compact' : ''}" viewBox="0 0 ${width} ${totalH}" role="img" aria-label="${escapeHtml(aria)}">
+  return `<svg class="minimap-svg ${compact ? 'is-compact' : ''} ${kidMode ? 'is-kid' : ''}" viewBox="0 0 ${width} ${totalH}" role="img" aria-label="${escapeHtml(aria)}">
     <rect x="0" y="${topPad - 2}" width="${width}" height="${keyH + 4}" rx="4" fill="var(--black)"/>
     ${drawKeys(false)}
     ${drawKeys(true)}
@@ -165,8 +179,9 @@ export function pianoMiniMapSvg(
 export function keyboardSvg(
   notes: SongNote[],
   naming: Naming,
-  options: { fullRange?: readonly [number, number]; highlightRange?: readonly [number, number] } = {},
+  options: { fullRange?: readonly [number, number]; highlightRange?: readonly [number, number]; kidMode?: boolean } = {},
 ) {
+  const kidMode = Boolean(options.kidMode)
   const byKey = new Map(notes.map((n) => [n.midi, n]))
   const [low, high] = options.fullRange ?? keyRange([...byKey.keys()], 10)
   const whiteCount = keyRects(low, high, 1).filter((k) => !k.black).length
@@ -195,6 +210,24 @@ export function keyboardSvg(
         const middle = k.x + k.width / 2
         const radius = Math.min(k.width * 0.44, 22)
         const isMidC = Boolean(options.fullRange) && k.midi === 60
+        if (kidMode) {
+          const nc = noteColorStyle(k.midi, note?.flat)
+          const keyFill = nc.fill
+          const accentStrip = black
+            ? `<rect x="${k.x + 2.5}" y="${height - 16}" width="${Math.max(1.5, k.width - 5)}" height="9" rx="2" fill="${nc.baseFill}"/>`
+            : ''
+          const baseName =
+            !black && !note && k.width >= 18
+              ? `<text x="${middle}" y="${height - 14}" text-anchor="middle" fill="${nc.ink}" font-weight="800" font-size="${Math.max(9, Math.min(13, k.width * 0.3))}">${label(k.midi, naming)}</text>`
+              : ''
+          const handLetter = note?.hand === 'L' ? 'I' : 'D'
+          const marker = note
+            ? `<rect x="${middle - radius}" y="${height - 14 - radius * 2}" width="${radius * 2}" height="${radius * 2}" rx="${note.hand === 'R' ? 5 : radius}" fill="${black ? nc.baseFill : 'var(--bg)'}" stroke="#000807" stroke-width="2.2"/>
+               <text x="${middle}" y="${height - 14 - radius + (radius >= 16 ? 1 : 5)}" text-anchor="middle" fill="#000807" font-weight="800" font-size="${Math.max(9.5, Math.min(15, radius * 0.78))}">${label(k.midi, naming, note.flat)}</text>
+               ${radius >= 14 ? `<text x="${middle}" y="${height - 14 - radius + Math.min(15, radius * 0.72)}" text-anchor="middle" fill="#000807" font-weight="800" font-size="${Math.max(8, Math.min(11, radius * 0.5))}">${handLetter}</text>` : ''}`
+            : baseName
+          return `<rect x="${k.x + 1}" y="0" width="${Math.max(1.5, k.width - 2)}" height="${height}" rx="${options.fullRange ? 3 : 5}" fill="${keyFill}" stroke="var(--black)" stroke-width="${options.fullRange ? 1.5 : 2}"/>${accentStrip}${marker}`
+        }
         const midCTag =
           isMidC && !note
             ? `<text x="${middle}" y="${height - 16}" text-anchor="middle" fill="var(--ink)" font-weight="800" font-size="11">${naming === 'c' ? 'C4' : 'Do'}</text>`
@@ -217,7 +250,7 @@ export function keyboardSvg(
         .map((n) => label(n.midi, naming, n.flat))
         .join(', ')}`
 
-  return `<svg class="keys ${options.fullRange ? 'is-full' : ''}" viewBox="0 0 ${width} 190" role="img" aria-label="${escapeHtml(roleLabel)}"${options.fullRange ? ` style="min-width:${width}px"` : ''}>${zoneHighlight}${draw(false)}${draw(true)}</svg>`
+  return `<svg class="keys ${options.fullRange ? 'is-full' : ''} ${kidMode ? 'is-kid' : ''}" viewBox="0 0 ${width} 190" role="img" aria-label="${escapeHtml(roleLabel)}"${options.fullRange ? ` style="min-width:${width}px"` : ''}>${zoneHighlight}${draw(false)}${draw(true)}</svg>`
 }
 
 const DIATONIC_INDEX = [0, 0, 1, 1, 2, 3, 3, 4, 4, 5, 5, 6]

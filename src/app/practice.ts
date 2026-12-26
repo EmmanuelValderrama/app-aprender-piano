@@ -4,9 +4,12 @@ import { barCount, type Mode, notesInBars, type Song, type SongNote } from '../e
 import { type LiveInput, midiSupported, now, openInput } from '../input/input'
 import { label, octave } from '../input/notes'
 import type { NoteEvent } from '../input/types'
+import type { KidSticker } from '../content/kids'
 import { Stage } from '../render/stage'
 import { type KeyboardView, recordScore, saveSettings, settings } from '../storage/store'
+import { mascotSvg, stickerSvg } from './mascot'
 import { escapeHtml, icon, outOfRangeNotice, pianoMiniMapSvg, stars } from './ui'
+import { hasSpanishVoice, isSpeaking, onVoicesChange, setMicActiveForVoice, speakSpanish, stopSpeech } from './voice'
 
 type Options = {
   id: string
@@ -14,6 +17,8 @@ type Options = {
   exercises: Song[]
   exitHash: string
   next?: { hash: string; title: string }
+  sticker?: KidSticker
+  kidPrompt?: string
 }
 
 type State = 'ready' | 'opening' | 'playing' | 'demo' | 'paused' | 'result'
@@ -22,7 +27,8 @@ const COMPUTER_KEYS = 'awsedftgyhujkolpñ'
 const SPEEDS = [0.5, 0.6, 0.7, 0.8, 0.9, 1, 1.1, 1.2]
 
 /** Monta la pantalla de práctica y devuelve la función que la desmonta. */
-export function mountPractice(root: HTMLElement, { id, title, exercises, exitHash, next }: Options) {
+export function mountPractice(root: HTMLElement, { id, title, exercises, exitHash, next, sticker, kidPrompt }: Options) {
+  const kid = settings.kidMode
   root.innerHTML = `
     <div class="practice">
       <header>
@@ -45,10 +51,10 @@ export function mountPractice(root: HTMLElement, { id, title, exercises, exitHas
   const miniMap = $('#practice-minimap')
   let lastRangeKey = ''
   const renderMiniMap = (range: readonly [number, number]) => {
-    const key = `${range[0]}-${range[1]}-${settings.pianoSize}-${settings.naming}-${settings.keyboard}`
+    const key = `${range[0]}-${range[1]}-${settings.pianoSize}-${settings.naming}-${settings.keyboard}-${kid}`
     if (key === lastRangeKey) return
     lastRangeKey = key
-    miniMap.innerHTML = pianoMiniMapSvg(range, settings.pianoSize, settings.naming, true)
+    miniMap.innerHTML = pianoMiniMapSvg(range, settings.pianoSize, settings.naming, true, kid)
   }
   const stage = new Stage(canvas, (range) => renderMiniMap(range))
   const finePointer = matchMedia('(hover: hover) and (pointer: fine)').matches
@@ -164,6 +170,8 @@ export function mountPractice(root: HTMLElement, { id, title, exercises, exitHas
   function setState(value: State) {
     state = value
     lastFrame = now()
+    const micListening = value === 'playing' && input?.source === 'mic'
+    setMicActiveForVoice(micListening)
     if (value !== 'playing') void wakeLock?.release().catch(() => {})
     if (value !== 'playing' && value !== 'demo') {
       silence()
@@ -249,16 +257,21 @@ export function mountPractice(root: HTMLElement, { id, title, exercises, exitHas
     if (verdict?.kind === 'wrong' && verdict.note) {
       const right = verdict.note.midi > verdict.midi
       const same = verdict.note.midi % 12 === verdict.midi % 12
-      const where = same ? (right ? 'pero más agudo' : 'pero más grave') : right ? 'más a la derecha' : 'más a la izquierda'
-      text = `✕ Sonó ${label(verdict.midi, settings.naming)}. ${name(verdict.note)} está ${where}`
-      if (same) text = `✕ Es ${name(verdict.note)}, ${where}`
+      if (kid) {
+        const where = same ? (right ? 'más arriba' : 'más abajo') : right ? 'a la derecha' : 'a la izquierda'
+        text = `¡Casi! Prueba otra vez: ${name(verdict.note)} está ${where}`
+      } else {
+        const where = same ? (right ? 'pero más agudo' : 'pero más grave') : right ? 'más a la derecha' : 'más a la izquierda'
+        text = `✕ Sonó ${label(verdict.midi, settings.naming)}. ${name(verdict.note)} está ${where}`
+        if (same) text = `✕ Es ${name(verdict.note)}, ${where}`
+      }
     } else if (verdict?.kind === 'hint' && verdict.note) {
       text = `Pista: aún falta ${name(verdict.note)}`
     } else if (verdict?.kind === 'early') text = 'Un poco pronto'
     else if (verdict?.kind === 'late') text = 'Un poco tarde'
-    else if (verdict?.kind === 'ok' && mode === 'ritmo') text = '✓ A tiempo'
+    else if (verdict?.kind === 'ok' && mode === 'ritmo') text = kid ? '¡Súper! A tiempo' : '✓ A tiempo'
     say.textContent = text
-    say.classList.toggle('wrong', verdict?.kind === 'wrong')
+    say.classList.toggle('wrong', !kid && verdict?.kind === 'wrong')
   }
 
   function finish() {
@@ -357,6 +370,7 @@ export function mountPractice(root: HTMLElement, { id, title, exercises, exitHas
       showKeyboard: showKeyboard(),
       hints: touchable() && finePointer ? computerHints() : new Map(),
       pulse,
+      kidMode: kid,
     })
     $('#progress').style.width = `${session.progress * 100}%`
     if (input?.source === 'mic') $('#mic i').style.transform = `scaleY(${input.level()})`
@@ -391,11 +405,30 @@ export function mountPractice(root: HTMLElement, { id, title, exercises, exitHas
         )
         .join('')
     const hasFourNoteChord = maxChordSize(notes) >= 4
+    const promptLine =
+      kidPrompt ??
+      (mode === 'espera' ? 'La canción te espera en cada nota.' : 'Sigue el ritmo y toca al llegar a la línea.')
+    const canSpeak = kid && hasSpanishVoice() && state !== 'opening' && !(input?.source === 'mic' && state === 'playing')
     panel.innerHTML = `
       <div class="sheet">
+        ${
+          kid
+            ? `<div class="mascot-bar compact">
+                ${mascotSvg('encourage', 64)}
+                <div class="mascot-bubble">
+                  <p>${escapeHtml(promptLine)}</p>
+                  <button type="button" id="practice-voice" class="voice-btn" data-speak="${escapeHtml(promptLine)}" aria-pressed="${isSpeaking()}" ${canSpeak ? '' : 'hidden'}>${icon(isSpeaking() ? 'stop' : 'speaker')}<span>${isSpeaking() ? 'Parar' : 'Escuchar'}</span></button>
+                </div>
+              </div>`
+            : ''
+        }
         <h1>${escapeHtml(exercises.length > 1 ? song.title : title)}</h1>
-        <p>${exercises.length > 1 ? `${escapeHtml(title)}. Ejercicio ${index + 1} de ${exercises.length}.` : `${total} compases.`}
-          ${mode === 'espera' ? 'La canción espera a que toques cada nota.' : 'La canción avanza sola: toca cada nota al llegar a la línea.'}</p>
+        ${
+          kid
+            ? `<p>${exercises.length > 1 ? `Ejercicio ${index + 1} de ${exercises.length}.` : `${total} compases.`}</p>`
+            : `<p>${exercises.length > 1 ? `${escapeHtml(title)}. Ejercicio ${index + 1} de ${exercises.length}.` : `${total} compases.`}
+                ${mode === 'espera' ? 'La canción espera a que toques cada nota.' : 'La canción avanza sola: toca cada nota al llegar a la línea.'}</p>`
+        }
         ${
           hasFourNoteChord
             ? `<p class="mic-note">Con 4 notas a la vez el micrófono es menos fiable (72–76 % en pruebas)${midiSupported() ? ': si puedes, usa MIDI' : ''}.</p>`
@@ -405,10 +438,14 @@ export function mountPractice(root: HTMLElement, { id, title, exercises, exitHas
         ${error ? `<p class="error" role="alert">${escapeHtml(error)}</p>` : ''}
         <div class="actions">
           <button id="play" class="primary" ${state === 'opening' ? 'disabled' : ''}>${
-            state === 'opening' ? 'Preparando…' : state === 'paused' ? 'Seguir' : 'Empezar'
+            state === 'opening'
+              ? 'Preparando…'
+              : state === 'paused'
+                ? kid ? '¡Seguir!' : 'Seguir'
+                : kid ? '¡Tocar!' : 'Empezar'
           }</button>
-          <button id="demo">Escuchar</button>
-          ${state === 'paused' ? '<button id="restart">Desde el principio</button>' : ''}
+          <button id="demo">${kid ? '¡Escuchar!' : 'Escuchar'}</button>
+          ${state === 'paused' ? `<button id="restart">${kid ? 'De nuevo' : 'Desde el principio'}</button>` : ''}
         </div>
         <fieldset><legend>Modo</legend><div class="seg">${radio('mode', mode, [['espera', 'Espera'], ['ritmo', 'Ritmo']])}</div></fieldset>
         <fieldset><legend>Velocidad</legend><div class="stepper">
@@ -418,7 +455,19 @@ export function mountPractice(root: HTMLElement, { id, title, exercises, exitHas
         <fieldset><legend>Teclado en pantalla</legend><div class="seg">${radio('keyboard', settings.keyboard, [['touch', 'Tocable'], ['guide', 'Solo guía'], ['hidden', 'Oculto']])}</div></fieldset>
         ${mode === 'ritmo' ? `<label class="check"><input id="metronome" type="checkbox" ${settings.metronome ? 'checked' : ''}> Metrónomo${settings.source === 'mic' ? ' (con micrófono, solo visual)' : ''}</label>` : ''}
       </div>`
+    syncPracticeVoiceBtn()
   }
+
+  const syncPracticeVoiceBtn = () => {
+    const btn = panel.querySelector<HTMLButtonElement>('#practice-voice')
+    if (!btn) return
+    const allowed = kid && hasSpanishVoice() && state !== 'opening' && !(input?.source === 'mic' && state === 'playing')
+    const speaking = isSpeaking()
+    btn.hidden = !allowed
+    btn.setAttribute('aria-pressed', String(speaking))
+    btn.innerHTML = `${icon(speaking ? 'stop' : 'speaker')}<span>${speaking ? 'Parar' : 'Escuchar'}</span>`
+  }
+  const offVoices = onVoicesChange(syncPracticeVoiceBtn)
 
   function renderResult(result: Result, last: boolean) {
     const count = starsFor(result.accuracy)
@@ -427,27 +476,33 @@ export function mountPractice(root: HTMLElement, { id, title, exercises, exitHas
     const lag = offset !== null && Math.abs(offset) >= 0.06
     const goOn = last
       ? next
-        ? `<a class="button primary" href="${next.hash}">Seguir: ${escapeHtml(next.title)}</a>`
-        : `<a class="button primary" href="${exitHash}">Terminar</a>`
-      : '<button id="next" class="primary">Siguiente ejercicio</button>'
+        ? `<a class="button primary" href="${next.hash}">${kid ? `¡Sigue: ${escapeHtml(next.title)}!` : `Seguir: ${escapeHtml(next.title)}`}</a>`
+        : `<a class="button primary" href="${exitHash}">${kid ? '¡Listo!' : 'Terminar'}</a>`
+      : `<button id="next" class="primary">${kid ? 'Siguiente' : 'Siguiente ejercicio'}</button>`
+    const stickerReward =
+      kid && last && sticker
+        ? `<div class="reward-sticker">${stickerSvg(sticker.motif, sticker.color, true, sticker.name)}<b>¡Ganaste el sticker «${escapeHtml(sticker.name)}»!</b></div>`
+        : ''
     panel.innerHTML = `
       <div class="sheet result">
+        ${kid ? mascotSvg('celebrate', 88) : ''}
         ${stars(count)}
-        <h1>${count === 3 ? '¡Muy bien!' : count === 2 ? 'Buen trabajo' : 'Lo terminaste'}</h1>
+        <h1>${kid ? (count === 3 ? '¡Súper bien!' : count === 2 ? '¡Qué bien lo hiciste!' : '¡Lo lograste!') : count === 3 ? '¡Muy bien!' : count === 2 ? 'Buen trabajo' : 'Lo terminaste'}</h1>
+        ${stickerReward}
         <p class="score"><strong>${result.accuracy} %</strong> ${mode === 'espera' ? 'de notas acertadas a la primera' : 'de precisión en el ritmo'}</p>
         ${
           hard.length
-            ? `<p>Las que más costaron: ${hard.map(([midi]) => `<b class="chip">${label(midi, settings.naming)}</b>`).join(' ')}</p>`
+            ? `<p>${kid ? 'Para practicar un poquito más: ' : 'Las que más costaron: '}${hard.map(([midi]) => `<b class="chip">${label(midi, settings.naming)}</b>`).join(' ')}</p>`
             : ''
         }
         ${
-          lag
+          !kid && lag
             ? `<p>Sueles tocar unos ${Math.round(Math.abs(offset) * 1000)} ms ${offset > 0 ? 'tarde' : 'pronto'}. Si crees que es retraso del dispositivo, ajústalo.</p>
                <button id="latency">Ajustar el retraso</button>`
             : ''
         }
-        ${count < 3 && settings.speed > 0.6 ? '<button id="slow">Repetir más lento</button>' : ''}
-        <div class="actions">${goOn}<button id="again">Repetir</button></div>
+        ${count < 3 && settings.speed > 0.6 ? `<button id="slow">${kid ? 'Ir más despacio' : 'Repetir más lento'}</button>` : ''}
+        <div class="actions">${goOn}<button id="again">${kid ? 'Otra vez' : 'Repetir'}</button></div>
       </div>`
     const button = panel.querySelector<HTMLButtonElement>('#latency')
     if (button && offset !== null) {
@@ -470,8 +525,15 @@ export function mountPractice(root: HTMLElement, { id, title, exercises, exitHas
     if (!button) return
     switch (button.id) {
       case 'play':
+        stopSpeech()
         return void play()
+      case 'practice-voice':
+        if (isSpeaking()) stopSpeech()
+        else speakSpanish(button.dataset.speak ?? '')
+        syncPracticeVoiceBtn()
+        return
       case 'demo':
+        stopSpeech()
         return demo()
       case 'pause':
         return pause()
@@ -591,6 +653,9 @@ export function mountPractice(root: HTMLElement, { id, title, exercises, exitHas
 
   return () => {
     destroyed = true
+    offVoices()
+    stopSpeech()
+    setMicActiveForVoice(false)
     cancelAnimationFrame(frame)
     input?.close()
     silence()
