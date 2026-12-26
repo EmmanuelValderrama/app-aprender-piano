@@ -26,6 +26,64 @@ const BACKOFF_MS = [2000, 5000, 15000, 30000, 60000]
 export const syncMetaKey = (usuario: string) => `piano-sync:${encodeURIComponent(usuario.trim().toLowerCase())}`
 export const ANON_MERGED_KEY = 'piano-progreso-anon-sumado'
 
+export const USERNAME_RE = /^[A-Za-z0-9._-]{3,30}$/
+export const PASSWORD_MIN = 8
+export const PASSWORD_MAX = 128
+
+export function validateUsername(raw: string): string | null {
+  const value = raw.trim()
+  if (!value) return 'Escribe un usuario.'
+  if (!USERNAME_RE.test(value)) {
+    return 'Usa de 3 a 30 caracteres: letras sin tilde, números, punto (.), guion (-) o guion bajo (_).'
+  }
+  return null
+}
+
+export function validateDisplayName(raw: string): string | null {
+  if (raw.trim().length > 40) return 'El nombre para mostrar no puede pasar de 40 caracteres.'
+  return null
+}
+
+export function validateNewPassword(clave: string): string | null {
+  if (!clave) return 'Escribe una contraseña.'
+  if (clave.length < PASSWORD_MIN || clave.length > PASSWORD_MAX) {
+    return `La contraseña debe tener entre ${PASSWORD_MIN} y ${PASSWORD_MAX} caracteres.`
+  }
+  return null
+}
+
+export function validateRegistrationForm(input: {
+  usuario: string
+  nombre?: string
+  clave: string
+  confirmar: string
+}): { ok: boolean; errors: { usuario?: string; nombre?: string; clave?: string; confirmar?: string } } {
+  const errors: { usuario?: string; nombre?: string; clave?: string; confirmar?: string } = {}
+  const userErr = validateUsername(input.usuario)
+  if (userErr) errors.usuario = userErr
+  const nameErr = validateDisplayName(input.nombre ?? '')
+  if (nameErr) errors.nombre = nameErr
+  const passErr = validateNewPassword(input.clave)
+  if (passErr) errors.clave = passErr
+  if (!input.confirmar) errors.confirmar = 'Repite tu contraseña.'
+  else if (input.clave !== input.confirmar) errors.confirmar = 'Las contraseñas no coinciden.'
+  return { ok: Object.keys(errors).length === 0, errors }
+}
+
+export function validatePasswordChangeForm(input: {
+  actual: string
+  nueva: string
+  confirmar: string
+}): { ok: boolean; errors: { actual?: string; nueva?: string; confirmar?: string } } {
+  const errors: { actual?: string; nueva?: string; confirmar?: string } = {}
+  if (!input.actual) errors.actual = 'Escribe tu contraseña actual.'
+  const newErr = validateNewPassword(input.nueva)
+  if (newErr) errors.nueva = newErr
+  if (!input.confirmar) errors.confirmar = 'Repite la contraseña nueva.'
+  else if (input.nueva !== input.confirmar) errors.confirmar = 'Las contraseñas no coinciden.'
+  return { ok: Object.keys(errors).length === 0, errors }
+}
+
 export type AuthSession = {
   token: string
   expira: string
@@ -198,6 +256,7 @@ export type LoginResult =
   | { ok: false; status: number; message: string }
 
 export type LogoutResult = { ok: true } | { ok: false; pending: true; message: string }
+export type AccountActionResult = { ok: true } | { ok: false; status: number; message: string }
 
 export class SyncClient {
   private readonly fetchImpl: typeof fetch
@@ -214,6 +273,8 @@ export class SyncClient {
   private lastSyncAt: number | null = null
   private pending = false
   private version = 0
+  private authInFlight = false
+  private accountActionInFlight = false
 
   private inFlight: Promise<boolean> | null = null
   private queuedAgain = false
@@ -337,13 +398,19 @@ export class SyncClient {
 
   private async request<T>(
     path: string,
-    options: { method?: 'GET' | 'POST' | 'PUT'; body?: unknown; token?: string; isLogin?: boolean } = {},
+    options: {
+      method?: 'GET' | 'POST' | 'PUT' | 'DELETE'
+      body?: unknown
+      token?: string
+      context?: 'login' | 'register' | 'change-password' | 'delete-account' | 'sync'
+    } = {},
   ): Promise<T> {
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), this.timeoutMs)
     const headers: Record<string, string> = {}
     if (options.body !== undefined) headers['Content-Type'] = 'application/json'
     if (options.token) headers.Authorization = `Bearer ${options.token}`
+    const ctx = options.context ?? 'sync'
 
     let response: Response
     try {
@@ -372,23 +439,51 @@ export class SyncClient {
     if (!response.ok) {
       if (response.status === 401) {
         throw new ApiError(
-          options.isLogin ? 'Usuario o contraseña incorrectos.' : 'Tu sesión venció. Vuelve a entrar para sincronizar.',
+          ctx === 'login' ? 'Usuario o contraseña incorrectos.' : 'Tu sesión venció. Vuelve a entrar para sincronizar.',
           401,
           payload,
         )
+      }
+      if (response.status === 403) {
+        const msg =
+          ctx === 'register'
+            ? 'El registro de cuentas nuevas está cerrado en este momento.'
+            : ctx === 'change-password'
+              ? 'La contraseña actual no es correcta.'
+              : ctx === 'delete-account'
+                ? 'La contraseña no es correcta.'
+                : 'No tienes permiso para realizar esta acción.'
+        throw new ApiError(msg, 403, payload)
+      }
+      if (response.status === 404) {
+        const msg =
+          ctx === 'register'
+            ? 'Crear cuentas aún no está disponible. Prueba más tarde.'
+            : ctx === 'change-password'
+              ? 'Cambiar la contraseña aún no está disponible. Prueba más tarde.'
+              : ctx === 'delete-account'
+                ? 'Borrar la cuenta aún no está disponible. Prueba más tarde.'
+                : 'El recurso solicitado no está disponible.'
+        throw new ApiError(msg, 404, payload)
       }
       if (response.status === 422) {
         throw new ApiError('Revisa los datos escritos e inténtalo de nuevo.', 422, payload)
       }
       if (response.status === 429) {
         const retryAfter = response.headers?.get?.('Retry-After') ?? null
-        throw new ApiError(formatRetryAfterMessage(retryAfter), 429, payload, retryAfter)
+        const baseMsg = formatRetryAfterMessage(retryAfter)
+        const msg = ctx === 'register' ? baseMsg.replace('Demasiados intentos.', 'Demasiados registros.') : baseMsg
+        throw new ApiError(msg, 429, payload, retryAfter)
       }
       if (response.status === 413) {
         throw new ApiError('Tu progreso es demasiado grande para guardarlo en la cuenta (límite: 100 KB).', 413, payload)
       }
       if (response.status === 409) {
-        throw new ApiError('Hubo cambios en otro dispositivo.', 409, payload)
+        throw new ApiError(
+          ctx === 'register' ? 'Ese usuario ya existe. Elige otro.' : 'Hubo cambios en otro dispositivo.',
+          409,
+          payload,
+        )
       }
       throw new ApiError('El servidor no pudo responder. Intenta más tarde.', response.status, payload)
     }
@@ -402,6 +497,10 @@ export class SyncClient {
     if (!usuario || !clave) {
       return { ok: false, status: 422, message: 'Escribe tu usuario y contraseña.' }
     }
+    if (this.authInFlight) {
+      return { ok: false, status: 0, message: 'Espera un momento, ya estamos comprobando tus datos…' }
+    }
+    this.authInFlight = true
     try {
       const data = await this.request<{
         token?: unknown
@@ -410,32 +509,150 @@ export class SyncClient {
       }>('/auth/login', {
         method: 'POST',
         body: { usuario, clave },
-        isLogin: true,
+        context: 'login',
       })
-      const session = sanitizeSession({
-        token: data?.token,
-        expira: data?.expira,
-        usuario: data?.usuario?.usuario ?? usuario,
-        nombre: data?.usuario?.nombre ?? usuario,
-      })
-      if (!session) {
-        return { ok: false, status: 500, message: 'La respuesta del servidor no es válida.' }
-      }
-
-      const anon = readAnonymousProgress()
-      const mergedRaw = readJson<unknown>(this.storage, ANON_MERGED_KEY)
-      const mergedSnapshot = mergedRaw ? cleanProgress(mergedRaw) : null
-      if (hasNewAnonProgress(anon, mergedSnapshot)) {
-        this.pendingAnonMerge = { session, anon }
-        this.emit()
-        return { ok: true, session, needsAnonChoice: true, anonProgress: anon }
-      }
-
-      await this.activateSessionAndSync(session, false)
-      return { ok: true, session, needsAnonChoice: false }
+      return await this.finishAuthResponse(data, usuario)
     } catch (err) {
       const apiErr = err instanceof ApiError ? err : new ApiError('Sin conexión o el servidor está apagado.', 0)
       return { ok: false, status: apiErr.status, message: apiErr.message }
+    } finally {
+      this.authInFlight = false
+    }
+  }
+
+  /** Crea una cuenta nueva y entra con el mismo flujo que login (nunca guarda la contraseña). */
+  async register(input: { usuario: string; clave: string; nombre?: string }): Promise<LoginResult> {
+    const usuario = input.usuario.trim()
+    const nombre = input.nombre?.trim() ?? ''
+    const userErr = validateUsername(usuario)
+    if (userErr) return { ok: false, status: 422, message: userErr }
+    const nameErr = validateDisplayName(nombre)
+    if (nameErr) return { ok: false, status: 422, message: nameErr }
+    const passErr = validateNewPassword(input.clave)
+    if (passErr) return { ok: false, status: 422, message: passErr }
+    if (this.authInFlight) {
+      return { ok: false, status: 0, message: 'Espera un momento, ya estamos creando tu cuenta…' }
+    }
+    this.authInFlight = true
+    try {
+      const body: { usuario: string; clave: string; nombre?: string } = { usuario, clave: input.clave }
+      if (nombre) body.nombre = nombre
+      const data = await this.request<{
+        token?: unknown
+        expira?: unknown
+        usuario?: { usuario?: unknown; nombre?: unknown }
+      }>('/auth/registro', {
+        method: 'POST',
+        body,
+        context: 'register',
+      })
+      return await this.finishAuthResponse(data, usuario, nombre || usuario)
+    } catch (err) {
+      const apiErr = err instanceof ApiError ? err : new ApiError('Sin conexión o el servidor está apagado.', 0)
+      return { ok: false, status: apiErr.status, message: apiErr.message }
+    } finally {
+      this.authInFlight = false
+    }
+  }
+
+  private async finishAuthResponse(
+    data: { token?: unknown; expira?: unknown; usuario?: { usuario?: unknown; nombre?: unknown } } | undefined,
+    fallbackUsuario: string,
+    fallbackNombre = fallbackUsuario,
+  ): Promise<LoginResult> {
+    const session = sanitizeSession({
+      token: data?.token,
+      expira: data?.expira,
+      usuario: data?.usuario?.usuario ?? fallbackUsuario,
+      nombre: data?.usuario?.nombre ?? fallbackNombre,
+    })
+    if (!session) {
+      return { ok: false, status: 500, message: 'La respuesta del servidor no es válida.' }
+    }
+
+    const anon = readAnonymousProgress()
+    const mergedRaw = readJson<unknown>(this.storage, ANON_MERGED_KEY)
+    const mergedSnapshot = mergedRaw ? cleanProgress(mergedRaw) : null
+    if (hasNewAnonProgress(anon, mergedSnapshot)) {
+      this.pendingAnonMerge = { session, anon }
+      this.emit()
+      return { ok: true, session, needsAnonChoice: true, anonProgress: anon }
+    }
+
+    await this.activateSessionAndSync(session, false)
+    return { ok: true, session, needsAnonChoice: false }
+  }
+
+  /** Cambia la contraseña de la sesión actual. Un 403 NO cierra la sesión. */
+  async changePassword(actual: string, nueva: string): Promise<AccountActionResult> {
+    if (!this.hasActiveSession()) {
+      return { ok: false, status: 401, message: 'Tu sesión venció. Vuelve a entrar.' }
+    }
+    if (!actual) return { ok: false, status: 422, message: 'Escribe tu contraseña actual.' }
+    const newErr = validateNewPassword(nueva)
+    if (newErr) return { ok: false, status: 422, message: newErr }
+    if (this.accountActionInFlight) {
+      return { ok: false, status: 0, message: 'Espera un momento, ya se está guardando…' }
+    }
+    const session = this.session!
+    this.accountActionInFlight = true
+    try {
+      await this.request<void>('/auth/cambiar-clave', {
+        method: 'POST',
+        token: session.token,
+        body: { actual, nueva },
+        context: 'change-password',
+      })
+      return { ok: true }
+    } catch (err) {
+      const apiErr = err instanceof ApiError ? err : new ApiError('Sin conexión o el servidor está apagado.', 0)
+      if (apiErr.status === 401) this.handleExpiredSession()
+      return { ok: false, status: apiErr.status, message: apiErr.message }
+    } finally {
+      this.accountActionInFlight = false
+    }
+  }
+
+  /** Borra la cuenta y sus datos en el servidor y limpia la copia local de esa cuenta. Un 403 NO cierra la sesión. */
+  async deleteAccount(clave: string): Promise<AccountActionResult> {
+    if (!this.hasActiveSession()) {
+      return { ok: false, status: 401, message: 'Tu sesión venció. Vuelve a entrar.' }
+    }
+    if (!clave) return { ok: false, status: 422, message: 'Escribe tu contraseña para confirmar.' }
+    if (this.accountActionInFlight) {
+      return { ok: false, status: 0, message: 'Espera un momento, ya se está borrando la cuenta…' }
+    }
+    const session = this.session!
+    this.accountActionInFlight = true
+    try {
+      await this.request<void>('/yo', {
+        method: 'DELETE',
+        token: session.token,
+        body: { clave },
+        context: 'delete-account',
+      })
+      this.clearTimers()
+      this.pendingAnonMerge = null
+      removeKey(this.storage, SESSION_KEY)
+      removeKey(this.storage, progressKeyForUser(session.usuario))
+      removeKey(this.storage, syncMetaKey(session.usuario))
+      this.session = null
+      this.stateKind = 'idle'
+      this.statusMessage = ''
+      this.lastSyncAt = null
+      this.pending = false
+      this.version = 0
+      this.retryAttempt = 0
+      switchProgressScope(null)
+      this.hooks.onProgressUpdated?.()
+      this.emit()
+      return { ok: true }
+    } catch (err) {
+      const apiErr = err instanceof ApiError ? err : new ApiError('Sin conexión o el servidor está apagado.', 0)
+      if (apiErr.status === 401) this.handleExpiredSession()
+      return { ok: false, status: apiErr.status, message: apiErr.message }
+    } finally {
+      this.accountActionInFlight = false
     }
   }
 

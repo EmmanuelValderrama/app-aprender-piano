@@ -2,7 +2,16 @@ import { readFileSync } from 'node:fs'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { progressKeyForUser, SESSION_KEY } from '../src/storage/store'
 import * as store from '../src/storage/store'
-import { API_BASE, formatRetryAfterMessage, type StorageLike, SyncClient } from '../src/storage/sync'
+import {
+  API_BASE,
+  formatRetryAfterMessage,
+  type StorageLike,
+  SyncClient,
+  syncMetaKey,
+  validateDisplayName,
+  validatePasswordChangeForm,
+  validateRegistrationForm,
+} from '../src/storage/sync'
 
 function createMemoryStorage(): StorageLike & { data: Map<string, string> } {
   const data = new Map<string, string>()
@@ -390,5 +399,242 @@ describe('optional API sync client', () => {
     expect(sw).toContain(API_BASE)
     expect(sw).toContain('/mis-api/')
     expect(sw).toContain('origin !== self.location.origin')
+  })
+
+  it('registers a new account on 201, supports optional nombre, follows anon merge flow, and never stores password', async () => {
+    store.switchProgressScope(null, { scores: { 'u1-1': { accuracy: 82, at: 15 } }, days: ['2026-12-25'], resetAt: 0 })
+    const futureExp = new Date(Date.now() + 3600_000).toISOString()
+    const calls: { url: string; init?: RequestInit }[] = []
+    const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
+      const url = String(input)
+      calls.push({ url, init })
+      if (url === `${API_BASE}/auth/registro`) {
+        return jsonResponse(201, {
+          token: 'tok-reg-1',
+          tipo: 'bearer',
+          expira: futureExp,
+          usuario: { usuario: 'piano_kid', nombre: 'Pepe' },
+        })
+      }
+      if (url === `${API_BASE}/yo`) return jsonResponse(200, { usuario: 'piano_kid', nombre: 'Pepe' })
+      if (url === `${API_BASE}/piano/progreso` && init?.method === 'PUT') {
+        const body = JSON.parse(String(init.body))
+        return jsonResponse(200, { datos: body.datos, version: body.version + 1, actualizado: 'now' })
+      }
+      return jsonResponse(200, { datos: null, version: 0, actualizado: null })
+    })
+
+    const client = new SyncClient({ fetchImpl: fetchMock, storage: mem })
+    const res = await client.register({ usuario: 'piano_kid', nombre: 'Pepe', clave: 'clave-larga-segura' })
+    expect(res.ok).toBe(true)
+    if (res.ok) expect(res.needsAnonChoice).toBe(true)
+
+    expect(calls[0].url).toBe(`${API_BASE}/auth/registro`)
+    expect(calls[0].init?.method).toBe('POST')
+    expect(calls[0].init?.credentials).toBe('omit')
+    expect(new Headers(calls[0].init?.headers).get('Authorization')).toBeNull()
+    expect(JSON.parse(String(calls[0].init?.body))).toEqual({
+      usuario: 'piano_kid',
+      clave: 'clave-larga-segura',
+      nombre: 'Pepe',
+    })
+
+    await client.resolveAnonProgress(true)
+    expect(store.progress.scores['u1-1']?.accuracy).toBe(82)
+    expect([...mem.data.values()].join(' ')).not.toContain('clave-larga-segura')
+  })
+
+  it('handles register errors 409, 422, 429, 403, and 404 clearly', async () => {
+    const cases: Array<{ status: number; headers?: Record<string, string>; expected: RegExp }> = [
+      { status: 409, expected: /ya existe/i },
+      { status: 422, expected: /revisa los datos/i },
+      { status: 429, headers: { 'Retry-After': '120' }, expected: /demasiados registros.*2 minutos/i },
+      { status: 429, expected: /prueba en unos 15 minutos/i },
+      { status: 403, expected: /cerrado/i },
+      { status: 404, expected: /crear cuentas aún no está disponible\. prueba más tarde/i },
+    ]
+    for (const c of cases) {
+      const fetchMock = vi.fn<typeof fetch>(async () => jsonResponse(c.status, { detail: 'err' }, c.headers))
+      const client = new SyncClient({ fetchImpl: fetchMock, storage: mem })
+      const res = await client.register({ usuario: 'nuevo_1', clave: 'clave-larga-segura' })
+      expect(res.ok).toBe(false)
+      if (!res.ok) {
+        expect(res.status).toBe(c.status)
+        expect(res.message).toMatch(c.expected)
+      }
+      expect(mem.getItem(SESSION_KEY)).toBeNull()
+    }
+  })
+
+  it('validates mismatched passwords, username rules, password length, and prevents double submit', async () => {
+    const badUser = validateRegistrationForm({
+      usuario: 'ño',
+      clave: 'password123',
+      confirmar: 'password123',
+    })
+    expect(badUser.ok).toBe(false)
+    expect(badUser.errors.usuario).toBeTruthy()
+
+    const mismatch = validateRegistrationForm({
+      usuario: 'teclas.1',
+      clave: 'password123',
+      confirmar: 'password456',
+    })
+    expect(mismatch.ok).toBe(false)
+    expect(mismatch.errors.confirmar).toMatch(/no coinciden/i)
+
+    const shortPass = validateRegistrationForm({
+      usuario: 'teclas.1',
+      clave: '123',
+      confirmar: '123',
+    })
+    expect(shortPass.ok).toBe(false)
+    expect(shortPass.errors.clave).toMatch(/8 y 128/)
+
+    const chgMismatch = validatePasswordChangeForm({
+      actual: 'vieja1234',
+      nueva: 'nueva1234',
+      confirmar: 'otra12345',
+    })
+    expect(chgMismatch.ok).toBe(false)
+    expect(chgMismatch.errors.confirmar).toMatch(/no coinciden/i)
+
+    // Doble envío simultáneo solo hace una petición de red.
+    let resolveFetch!: (res: Response) => void
+    const futureExp = new Date(Date.now() + 3600_000).toISOString()
+    const fetchMock = vi.fn<typeof fetch>((input) => {
+      if (String(input).endsWith('/auth/registro')) {
+        return new Promise<Response>((resolve) => {
+          resolveFetch = resolve
+        })
+      }
+      return Promise.resolve(jsonResponse(200, { datos: null, version: 0, actualizado: null }))
+    })
+    const client = new SyncClient({ fetchImpl: fetchMock, storage: mem })
+    const p1 = client.register({ usuario: 'doble_1', clave: 'password123' })
+    const p2 = client.register({ usuario: 'doble_1', clave: 'password123' })
+    const r2 = await p2
+    expect(r2.ok).toBe(false)
+    resolveFetch(
+      jsonResponse(201, {
+        token: 'tok-ok',
+        tipo: 'bearer',
+        expira: futureExp,
+        usuario: { usuario: 'doble_1', nombre: 'doble_1' },
+      }),
+    )
+    const r1 = await p1
+    expect(r1.ok).toBe(true)
+    expect(fetchMock.mock.calls.filter(([u]) => String(u).endsWith('/auth/registro')).length).toBe(1)
+  })
+
+  it('changes password on 204 and keeps session active on 403', async () => {
+    const futureExp = new Date(Date.now() + 3600_000).toISOString()
+    mem.setItem(SESSION_KEY, JSON.stringify({ token: 'tok-abc', expira: futureExp, usuario: 'ana', nombre: 'Ana' }))
+    let status = 403
+    const calls: { url: string; init?: RequestInit }[] = []
+    const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
+      calls.push({ url: String(input), init })
+      if (status === 204) return new Response(null, { status: 204 })
+      return jsonResponse(403, { detail: 'wrong password' })
+    })
+    const client = new SyncClient({ fetchImpl: fetchMock, storage: mem })
+
+    const bad = await client.changePassword('mal-actual', 'nueva-clave-123')
+    expect(bad.ok).toBe(false)
+    if (!bad.ok) {
+      expect(bad.status).toBe(403)
+      expect(bad.message).toMatch(/no es correcta/i)
+    }
+    // Un 403 NO cierra la sesión.
+    expect(client.getSession()?.usuario).toBe('ana')
+    expect(mem.getItem(SESSION_KEY)).not.toBeNull()
+
+    status = 204
+    const good = await client.changePassword('actual-ok', 'nueva-clave-123')
+    expect(good.ok).toBe(true)
+    expect(calls[1].url).toBe(`${API_BASE}/auth/cambiar-clave`)
+    expect(calls[1].init?.method).toBe('POST')
+    expect(calls[1].init?.credentials).toBe('omit')
+    expect(new Headers(calls[1].init?.headers).get('Authorization')).toBe('Bearer tok-abc')
+    expect(JSON.parse(String(calls[1].init?.body))).toEqual({ actual: 'actual-ok', nueva: 'nueva-clave-123' })
+    expect([...mem.data.values()].join(' ')).not.toContain('nueva-clave-123')
+  })
+
+  it('keeps session on deleteAccount 403, and on 204 removes local account copy and restores anonymous progress', async () => {
+    // Progreso sin cuenta previo en el dispositivo.
+    store.switchProgressScope(null, { scores: { 'u1-1': { accuracy: 70, at: 5 } }, days: ['2026-12-20'], resetAt: 0 })
+    // Sesión y copia local de la cuenta ana.
+    const futureExp = new Date(Date.now() + 3600_000).toISOString()
+    mem.setItem(SESSION_KEY, JSON.stringify({ token: 'tok-del', expira: futureExp, usuario: 'ana', nombre: 'Ana' }))
+    store.switchProgressScope('ana', { scores: { 'u2-1': { accuracy: 96, at: 20 } }, days: ['2026-12-26'], resetAt: 0 })
+    mem.setItem(syncMetaKey('ana'), JSON.stringify({ version: 3, dirty: false, lastSyncAt: 123 }))
+
+    let status = 403
+    const calls: { url: string; init?: RequestInit }[] = []
+    const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
+      calls.push({ url: String(input), init })
+      if (status === 204) return new Response(null, { status: 204 })
+      return jsonResponse(403, { detail: 'wrong password' })
+    })
+    const client = new SyncClient({ fetchImpl: fetchMock, storage: mem })
+
+    const bad = await client.deleteAccount('clave-mal')
+    expect(bad.ok).toBe(false)
+    if (!bad.ok) expect(bad.status).toBe(403)
+    expect(client.getSession()?.usuario).toBe('ana')
+    expect(mem.getItem(progressKeyForUser('ana'))).not.toBeNull()
+
+    status = 204
+    const ok = await client.deleteAccount('clave-ok')
+    expect(ok.ok).toBe(true)
+    expect(calls[1].url).toBe(`${API_BASE}/yo`)
+    expect(calls[1].init?.method).toBe('DELETE')
+    expect(calls[1].init?.credentials).toBe('omit')
+    expect(new Headers(calls[1].init?.headers).get('Authorization')).toBe('Bearer tok-del')
+    expect(JSON.parse(String(calls[1].init?.body))).toEqual({ clave: 'clave-ok' })
+
+    // Limpieza local de la cuenta y regreso al progreso sin cuenta (intacto).
+    expect(client.getSession()).toBeNull()
+    expect(mem.getItem(SESSION_KEY)).toBeNull()
+    expect(mem.getItem(progressKeyForUser('ana'))).toBeNull()
+    expect(mem.getItem(syncMetaKey('ana'))).toBeNull()
+    expect(store.getActiveUser()).toBeNull()
+    expect(store.progress.scores['u1-1']?.accuracy).toBe(70)
+    expect(store.progress.scores['u2-1']).toBeUndefined()
+  })
+
+  it('includes required account creation copy and removes admin-only creation text', () => {
+    const mainSrc = readFileSync(new URL('../src/app/main.ts', import.meta.url), 'utf8')
+    expect(mainSrc).not.toContain('la cuenta la crea el administrador')
+    expect(mainSrc).not.toContain('La cuenta la crea el administrador')
+    expect(mainSrc).toContain('Guarda bien tu contraseña: como no pedimos correo, solo el administrador puede cambiarla si la olvidas.')
+    expect(mainSrc).toContain('Pide ayuda a un adulto para crear tu cuenta.')
+    expect(mainSrc).toContain('autocomplete="new-password"')
+    expect(mainSrc).toContain('autocomplete="username"')
+  })
+
+  it('allows display names up to 40 characters and rejects 41 characters', () => {
+    const ok40 = 'a'.repeat(40)
+    const bad41 = 'a'.repeat(41)
+    expect(validateDisplayName(ok40)).toBeNull()
+    expect(validateDisplayName(` ${ok40} `)).toBeNull()
+    expect(validateDisplayName(bad41)).toContain('40 caracteres')
+    expect(
+      validateRegistrationForm({
+        usuario: 'teclas_1',
+        nombre: ok40,
+        clave: 'password123',
+        confirmar: 'password123',
+      }).ok,
+    ).toBe(true)
+    const reg41 = validateRegistrationForm({
+      usuario: 'teclas_1',
+      nombre: bad41,
+      clave: 'password123',
+      confirmar: 'password123',
+    })
+    expect(reg41.ok).toBe(false)
+    expect(reg41.errors.nombre).toContain('40 caracteres')
   })
 })

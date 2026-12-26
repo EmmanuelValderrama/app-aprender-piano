@@ -14,7 +14,15 @@ import {
   visibleZoneInPiano,
 } from '../render/keys'
 import * as store from '../storage/store'
-import { formatSyncStatus, initSyncBindings, syncClient } from '../storage/sync'
+import {
+  formatSyncStatus,
+  initSyncBindings,
+  PASSWORD_MAX,
+  PASSWORD_MIN,
+  syncClient,
+  validatePasswordChangeForm,
+  validateRegistrationForm,
+} from '../storage/sync'
 import { type MascotMood, mascotSvg, stickerSvg } from './mascot'
 import { mountPractice } from './practice'
 import {
@@ -785,11 +793,18 @@ function calibration() {
 
 // ---- Ajustes ----
 
+let authTab: 'login' | 'register' = 'login'
+let registerDraft = { usuario: '', nombre: '' }
+let loginDraftUser = ''
+let accountNotice = ''
+let accountPanel: 'none' | 'change-pass' | 'delete-account' = 'none'
+
 function settingsPage(focusAccount = false) {
   const kid = settings.kidMode
   const snap = syncClient.snapshot()
   const session = snap.session
   const statusText = formatSyncStatus(snap, kid)
+  if (session) accountNotice = ''
   const select = (id: string, text: string, value: string, items: [string, string][]) =>
     `<label class="row"><span>${text}</span><select id="${id}">${items
       .map(([v, t]) => `<option value="${v}" ${v === value ? 'selected' : ''}>${t}</option>`)
@@ -803,19 +818,76 @@ function settingsPage(focusAccount = false) {
         <div class="actions">
           <button type="button" id="sync-now">${kid ? 'Guardar ahora' : 'Sincronizar ahora'}</button>
           <button type="button" id="logout-btn">Cerrar sesión</button>
+          <button type="button" id="change-pass-toggle" aria-expanded="${accountPanel === 'change-pass'}" aria-controls="change-pass-panel">Cambiar contraseña</button>
+          <button type="button" id="delete-account-toggle" aria-expanded="${accountPanel === 'delete-account'}" aria-controls="delete-account-panel">Borrar mi cuenta</button>
         </div>
         <p id="logout-warn" class="account-msg" role="alert" hidden></p>
         <div id="logout-confirm-actions" class="actions" hidden>
           <button type="button" id="logout-force">Salir igual</button>
           <button type="button" id="logout-cancel">Seguir conectado</button>
         </div>
+        <div id="change-pass-panel" class="sub-panel" ${accountPanel === 'change-pass' ? '' : 'hidden'}>
+          <h3>Cambiar contraseña</h3>
+          <form id="change-pass-form" class="login-form" novalidate>
+            <label class="field"><span>Contraseña actual</span>
+              <div class="pass-row">
+                <input id="chg-current" name="current-password" type="password" autocomplete="current-password" aria-describedby="chg-current-err" required>
+                <button type="button" data-toggle-pass="chg-current" aria-pressed="false" aria-controls="chg-current">Mostrar</button>
+              </div>
+              <span id="chg-current-err" class="field-err" role="alert" aria-live="polite"></span>
+            </label>
+            <label class="field"><span>Contraseña nueva</span>
+              <small class="field-hint" id="chg-new-hint">De ${PASSWORD_MIN} a ${PASSWORD_MAX} caracteres.</small>
+              <div class="pass-row">
+                <input id="chg-new" name="new-password" type="password" autocomplete="new-password" aria-describedby="chg-new-hint chg-new-err" required>
+                <button type="button" data-toggle-pass="chg-new" aria-pressed="false" aria-controls="chg-new">Mostrar</button>
+              </div>
+              <span id="chg-new-err" class="field-err" role="alert" aria-live="polite"></span>
+            </label>
+            <label class="field"><span>Repetir contraseña nueva</span>
+              <div class="pass-row">
+                <input id="chg-new2" name="new-password-confirm" type="password" autocomplete="new-password" aria-describedby="chg-new2-err" required>
+                <button type="button" data-toggle-pass="chg-new2" aria-pressed="false" aria-controls="chg-new2">Mostrar</button>
+              </div>
+              <span id="chg-new2-err" class="field-err" role="alert" aria-live="polite"></span>
+            </label>
+            <div class="actions">
+              <button type="submit" id="chg-submit" class="primary">Guardar contraseña</button>
+              <button type="button" id="chg-cancel">Cancelar</button>
+            </div>
+            <p id="change-pass-msg" class="account-msg" role="status" aria-live="polite"></p>
+          </form>
+        </div>
+        <div id="delete-account-panel" class="sub-panel danger-panel" ${accountPanel === 'delete-account' ? '' : 'hidden'}>
+          <h3>Borrar mi cuenta</h3>
+          <p class="account-note">Esto eliminará tu cuenta y todo su progreso en el servidor, sin vuelta atrás. También se borrará la copia local de esta cuenta en este dispositivo y volverás al progreso sin cuenta.</p>
+          <form id="delete-account-form" class="login-form" novalidate>
+            <label class="field"><span>Tu contraseña</span>
+              <div class="pass-row">
+                <input id="del-pass" name="password" type="password" autocomplete="current-password" aria-describedby="del-pass-err" required>
+                <button type="button" data-toggle-pass="del-pass" aria-pressed="false" aria-controls="del-pass">Mostrar</button>
+              </div>
+              <span id="del-pass-err" class="field-err" role="alert" aria-live="polite"></span>
+            </label>
+            <label class="check-row">
+              <input id="del-confirm" type="checkbox" aria-describedby="del-confirm-err">
+              <span>Entiendo que se borrará mi cuenta y mi progreso sin vuelta atrás.</span>
+            </label>
+            <span id="del-confirm-err" class="field-err" role="alert" aria-live="polite"></span>
+            <div class="actions">
+              <button type="submit" id="del-submit" class="danger-btn">Eliminar mi cuenta definitivamente</button>
+              <button type="button" id="del-cancel">Cancelar</button>
+            </div>
+            <p id="delete-account-msg" class="account-msg" role="status" aria-live="polite"></p>
+          </form>
+        </div>
       </section>`
     : `<section id="tu-cuenta" class="account-box" aria-labelledby="account-heading">
         <h2 id="account-heading">Tu cuenta</h2>
         <p class="account-note">${
           kid
-            ? 'Entrar es opcional. Tu progreso se guarda primero en este aparato. La cuenta la crea el administrador.'
-            : 'Entrar es opcional: la app funciona igual sin cuenta y primero guarda todo en este dispositivo. No hay registro público ni recuperación de contraseña; la cuenta la crea el administrador.'
+            ? 'Entrar es opcional. Tu progreso se guarda primero en este aparato.'
+            : 'Entrar es opcional: la app funciona igual sin cuenta y primero guarda todo en este dispositivo.'
         }</p>
         ${
           syncClient.hasPendingAnonChoice()
@@ -827,21 +899,66 @@ function settingsPage(focusAccount = false) {
                   <button type="button" id="anon-cancel">Cancelar</button>
                 </div>
               </div>`
-            : `<form id="login-form" class="login-form" novalidate>
-                <label class="field"><span>Usuario</span><input id="login-user" name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" required></label>
-                <label class="field"><span>Contraseña</span>
-                  <div class="pass-row">
-                    <input id="login-pass" name="password" type="password" autocomplete="current-password" required>
-                    <button type="button" id="toggle-pass" aria-pressed="false" aria-controls="login-pass">Mostrar</button>
-                  </div>
-                </label>
-                <div class="actions">
-                  <button type="submit" id="login-submit" class="primary">Entrar</button>
-                </div>
-              </form>`
+            : `<div class="mode-switch account-tabs" role="group" aria-label="Opciones de cuenta">
+                <button type="button" id="tab-login" aria-pressed="${authTab === 'login'}">Entrar</button>
+                <button type="button" id="tab-register" aria-pressed="${authTab === 'register'}">Crear cuenta</button>
+              </div>
+              ${
+                authTab === 'register'
+                  ? `${
+                      kid
+                        ? '<p class="account-kid-tip" role="note">Pide ayuda a un adulto para crear tu cuenta.</p>'
+                        : ''
+                    }
+                    <p class="account-note"><b>Consejo:</b> no uses tu nombre completo ni otros datos personales como usuario.</p>
+                    <p class="account-warn" role="note">Guarda bien tu contraseña: como no pedimos correo, solo el administrador puede cambiarla si la olvidas.</p>
+                    <form id="register-form" class="login-form" novalidate>
+                      <label class="field"><span>Usuario</span>
+                        <small class="field-hint" id="reg-user-hint">De 3 a 30 caracteres: letras sin tilde, números, punto (.), guion (-) o guion bajo (_).</small>
+                        <input id="reg-user" name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" value="${escapeHtml(registerDraft.usuario)}" aria-describedby="reg-user-hint reg-user-err" required>
+                        <span id="reg-user-err" class="field-err" role="alert" aria-live="polite"></span>
+                      </label>
+                      <label class="field"><span>Nombre para mostrar (opcional)</span>
+                        <input id="reg-name" name="nickname" type="text" autocomplete="nickname" maxlength="40" value="${escapeHtml(registerDraft.nombre)}" aria-describedby="reg-name-err">
+                        <span id="reg-name-err" class="field-err" role="alert" aria-live="polite"></span>
+                      </label>
+                      <label class="field"><span>Contraseña</span>
+                        <small class="field-hint" id="reg-pass-hint">De ${PASSWORD_MIN} a ${PASSWORD_MAX} caracteres.</small>
+                        <div class="pass-row">
+                          <input id="reg-pass" name="password" type="password" autocomplete="new-password" aria-describedby="reg-pass-hint reg-pass-err" required>
+                          <button type="button" data-toggle-pass="reg-pass" aria-pressed="false" aria-controls="reg-pass">Mostrar</button>
+                        </div>
+                        <span id="reg-pass-err" class="field-err" role="alert" aria-live="polite"></span>
+                      </label>
+                      <label class="field"><span>Repetir contraseña</span>
+                        <div class="pass-row">
+                          <input id="reg-pass2" name="password-confirm" type="password" autocomplete="new-password" aria-describedby="reg-pass2-err" required>
+                          <button type="button" data-toggle-pass="reg-pass2" aria-pressed="false" aria-controls="reg-pass2">Mostrar</button>
+                        </div>
+                        <span id="reg-pass2-err" class="field-err" role="alert" aria-live="polite"></span>
+                      </label>
+                      <div class="actions">
+                        <button type="submit" id="reg-submit" class="primary">Crear cuenta</button>
+                      </div>
+                    </form>
+                    <p class="auth-switch-line">¿Ya tienes cuenta? <button type="button" id="switch-to-login" class="link-btn">Entrar</button></p>`
+                  : `<form id="login-form" class="login-form" novalidate>
+                      <label class="field"><span>Usuario</span><input id="login-user" name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" value="${escapeHtml(loginDraftUser)}" required></label>
+                      <label class="field"><span>Contraseña</span>
+                        <div class="pass-row">
+                          <input id="login-pass" name="password" type="password" autocomplete="current-password" required>
+                          <button type="button" data-toggle-pass="login-pass" aria-pressed="false" aria-controls="login-pass">Mostrar</button>
+                        </div>
+                      </label>
+                      <div class="actions">
+                        <button type="submit" id="login-submit" class="primary">Entrar</button>
+                      </div>
+                    </form>
+                    <p class="auth-switch-line">¿No tienes cuenta? <button type="button" id="switch-to-register" class="link-btn">Crear cuenta</button></p>`
+              }`
         }
         <p id="auth-msg" class="account-msg" role="status" aria-live="polite">${escapeHtml(
-          snap.kind === 'expired' ? statusText : '',
+          accountNotice || (snap.kind === 'expired' ? statusText : ''),
         )}</p>
       </section>`
 
@@ -911,39 +1028,146 @@ function settingsPage(focusAccount = false) {
   number('latency', 0, 400, (ms) => saveSettings({ latency: ms / 1000 }))
 
   // ---- Eventos de cuenta ----
-  const togglePass = document.getElementById('toggle-pass') as HTMLButtonElement | null
-  if (togglePass) {
-    togglePass.onclick = () => {
-      const passInput = $<HTMLInputElement>('login-pass')
+  app.querySelectorAll<HTMLButtonElement>('[data-toggle-pass]').forEach((btn) => {
+    btn.onclick = () => {
+      const targetId = btn.dataset.togglePass!
+      const passInput = document.getElementById(targetId) as HTMLInputElement | null
+      if (!passInput) return
       const show = passInput.type === 'password'
       passInput.type = show ? 'text' : 'password'
-      togglePass.setAttribute('aria-pressed', String(show))
-      togglePass.textContent = show ? 'Ocultar' : 'Mostrar'
+      btn.setAttribute('aria-pressed', String(show))
+      btn.textContent = show ? 'Ocultar' : 'Mostrar'
+    }
+  })
+
+  const switchTab = (next: 'login' | 'register', focusId: string) => {
+    authTab = next
+    accountNotice = ''
+    settingsPage()
+    document.getElementById(focusId)?.focus({ preventScroll: true })
+  }
+  document.getElementById('tab-login')?.addEventListener('click', () => switchTab('login', 'login-user'))
+  document.getElementById('switch-to-login')?.addEventListener('click', () => switchTab('login', 'login-user'))
+  document.getElementById('tab-register')?.addEventListener('click', () => switchTab('register', 'reg-user'))
+  document.getElementById('switch-to-register')?.addEventListener('click', () => switchTab('register', 'reg-user'))
+
+  const setFieldError = (inputId: string, errId: string, text?: string) => {
+    const input = document.getElementById(inputId)
+    const err = document.getElementById(errId)
+    if (err) err.textContent = text ?? ''
+    if (input) {
+      if (text) input.setAttribute('aria-invalid', 'true')
+      else input.removeAttribute('aria-invalid')
     }
   }
+
   const loginForm = document.getElementById('login-form') as HTMLFormElement | null
   if (loginForm) {
+    let loginBusy = false
+    const userField = $<HTMLInputElement>('login-user')
+    userField.addEventListener('input', () => {
+      loginDraftUser = userField.value
+    })
     loginForm.onsubmit = async (e) => {
       e.preventDefault()
-      const userField = $<HTMLInputElement>('login-user')
+      if (loginBusy) return
       const passField = $<HTMLInputElement>('login-pass')
       const submitBtn = $<HTMLButtonElement>('login-submit')
       const msg = $('auth-msg')
       const usuario = userField.value
       const clave = passField.value
+      loginDraftUser = usuario
       passField.value = ''
+      accountNotice = ''
+      loginBusy = true
       submitBtn.disabled = true
       msg.textContent = 'Entrando…'
-      const result = await syncClient.login(usuario, clave)
-      if (!result.ok) {
-        submitBtn.disabled = false
-        msg.textContent = result.message
-        return
+      try {
+        const result = await syncClient.login(usuario, clave)
+        if (!result.ok) {
+          msg.textContent = result.message
+          return
+        }
+        loginDraftUser = ''
+        settingsPage()
+        document.getElementById(result.needsAnonChoice ? 'anon-yes' : 'tu-cuenta')?.focus()
+      } finally {
+        loginBusy = false
+        if (document.body.contains(submitBtn)) submitBtn.disabled = false
       }
-      settingsPage()
-      document.getElementById(result.needsAnonChoice ? 'anon-yes' : 'tu-cuenta')?.focus()
     }
   }
+
+  const regForm = document.getElementById('register-form') as HTMLFormElement | null
+  if (regForm) {
+    let regBusy = false
+    const userField = $<HTMLInputElement>('reg-user')
+    const nameField = $<HTMLInputElement>('reg-name')
+    const passField = $<HTMLInputElement>('reg-pass')
+    const pass2Field = $<HTMLInputElement>('reg-pass2')
+    userField.addEventListener('input', () => {
+      registerDraft.usuario = userField.value
+    })
+    nameField.addEventListener('input', () => {
+      registerDraft.nombre = nameField.value
+    })
+    regForm.onsubmit = async (e) => {
+      e.preventDefault()
+      if (regBusy) return
+      const msg = $('auth-msg')
+      const submitBtn = $<HTMLButtonElement>('reg-submit')
+      accountNotice = ''
+      registerDraft = { usuario: userField.value, nombre: nameField.value }
+
+      const check = validateRegistrationForm({
+        usuario: userField.value,
+        nombre: nameField.value,
+        clave: passField.value,
+        confirmar: pass2Field.value,
+      })
+      setFieldError('reg-user', 'reg-user-err', check.errors.usuario)
+      setFieldError('reg-name', 'reg-name-err', check.errors.nombre)
+      setFieldError('reg-pass', 'reg-pass-err', check.errors.clave)
+      setFieldError('reg-pass2', 'reg-pass2-err', check.errors.confirmar)
+
+      if (!check.ok) {
+        msg.textContent = 'Revisa los campos marcados.'
+        const firstId = check.errors.usuario
+          ? 'reg-user'
+          : check.errors.nombre
+            ? 'reg-name'
+            : check.errors.clave
+              ? 'reg-pass'
+              : 'reg-pass2'
+        document.getElementById(firstId)?.focus()
+        return
+      }
+
+      const usuario = userField.value
+      const nombre = nameField.value
+      const clave = passField.value
+      passField.value = ''
+      pass2Field.value = ''
+      regBusy = true
+      submitBtn.disabled = true
+      msg.textContent = 'Creando tu cuenta…'
+      try {
+        const result = await syncClient.register({ usuario, nombre, clave })
+        if (!result.ok) {
+          msg.textContent = result.message
+          return
+        }
+        registerDraft = { usuario: '', nombre: '' }
+        authTab = 'login'
+        settingsPage()
+        document.getElementById(result.needsAnonChoice ? 'anon-yes' : 'tu-cuenta')?.focus()
+      } finally {
+        regBusy = false
+        if (document.body.contains(submitBtn)) submitBtn.disabled = false
+      }
+    }
+  }
+
   document.getElementById('anon-yes')?.addEventListener('click', async () => {
     await syncClient.resolveAnonProgress(true)
     settingsPage()
@@ -972,16 +1196,138 @@ function settingsPage(focusAccount = false) {
       $('logout-cancel').focus()
       return
     }
+    accountPanel = 'none'
     settingsPage()
   })
   document.getElementById('logout-force')?.addEventListener('click', async () => {
     await syncClient.logout(true)
+    accountPanel = 'none'
     settingsPage()
   })
   document.getElementById('logout-cancel')?.addEventListener('click', () => {
     $('logout-warn').hidden = true
     $('logout-confirm-actions').hidden = true
   })
+
+  // Paneles de cuenta con sesión: cambiar contraseña y borrar cuenta.
+  document.getElementById('change-pass-toggle')?.addEventListener('click', () => {
+    accountPanel = accountPanel === 'change-pass' ? 'none' : 'change-pass'
+    settingsPage()
+    if (accountPanel === 'change-pass') document.getElementById('chg-current')?.focus()
+  })
+  document.getElementById('chg-cancel')?.addEventListener('click', () => {
+    accountPanel = 'none'
+    settingsPage()
+    document.getElementById('change-pass-toggle')?.focus()
+  })
+  const chgForm = document.getElementById('change-pass-form') as HTMLFormElement | null
+  if (chgForm) {
+    let chgBusy = false
+    chgForm.onsubmit = async (e) => {
+      e.preventDefault()
+      if (chgBusy) return
+      const curField = $<HTMLInputElement>('chg-current')
+      const newField = $<HTMLInputElement>('chg-new')
+      const new2Field = $<HTMLInputElement>('chg-new2')
+      const submitBtn = $<HTMLButtonElement>('chg-submit')
+      const msg = $('change-pass-msg')
+      const check = validatePasswordChangeForm({
+        actual: curField.value,
+        nueva: newField.value,
+        confirmar: new2Field.value,
+      })
+      setFieldError('chg-current', 'chg-current-err', check.errors.actual)
+      setFieldError('chg-new', 'chg-new-err', check.errors.nueva)
+      setFieldError('chg-new2', 'chg-new2-err', check.errors.confirmar)
+      if (!check.ok) {
+        msg.textContent = 'Revisa los campos marcados.'
+        const firstId = check.errors.actual ? 'chg-current' : check.errors.nueva ? 'chg-new' : 'chg-new2'
+        document.getElementById(firstId)?.focus()
+        return
+      }
+      const actual = curField.value
+      const nueva = newField.value
+      curField.value = ''
+      newField.value = ''
+      new2Field.value = ''
+      chgBusy = true
+      submitBtn.disabled = true
+      msg.textContent = 'Guardando contraseña…'
+      try {
+        const res = await syncClient.changePassword(actual, nueva)
+        if (!res.ok) {
+          if (res.status === 401) {
+            settingsPage()
+            return
+          }
+          msg.textContent = res.message
+          return
+        }
+        msg.textContent = 'Contraseña actualizada.'
+      } finally {
+        chgBusy = false
+        if (document.body.contains(submitBtn)) submitBtn.disabled = false
+      }
+    }
+  }
+
+  document.getElementById('delete-account-toggle')?.addEventListener('click', () => {
+    accountPanel = accountPanel === 'delete-account' ? 'none' : 'delete-account'
+    settingsPage()
+    if (accountPanel === 'delete-account') document.getElementById('del-pass')?.focus()
+  })
+  document.getElementById('del-cancel')?.addEventListener('click', () => {
+    accountPanel = 'none'
+    settingsPage()
+    document.getElementById('delete-account-toggle')?.focus()
+  })
+  const delForm = document.getElementById('delete-account-form') as HTMLFormElement | null
+  if (delForm) {
+    let delBusy = false
+    delForm.onsubmit = async (e) => {
+      e.preventDefault()
+      if (delBusy) return
+      const passField = $<HTMLInputElement>('del-pass')
+      const confirmCheck = $<HTMLInputElement>('del-confirm')
+      const submitBtn = $<HTMLButtonElement>('del-submit')
+      const msg = $('delete-account-msg')
+      const passErr = passField.value ? undefined : 'Escribe tu contraseña para confirmar.'
+      const confirmErr = confirmCheck.checked
+        ? undefined
+        : 'Marca la casilla para confirmar que entiendes que no hay vuelta atrás.'
+      setFieldError('del-pass', 'del-pass-err', passErr)
+      setFieldError('del-confirm', 'del-confirm-err', confirmErr)
+      if (passErr || confirmErr) {
+        msg.textContent = 'Revisa los campos marcados.'
+        document.getElementById(passErr ? 'del-pass' : 'del-confirm')?.focus()
+        return
+      }
+      const clave = passField.value
+      passField.value = ''
+      delBusy = true
+      submitBtn.disabled = true
+      msg.textContent = 'Borrando tu cuenta…'
+      try {
+        const res = await syncClient.deleteAccount(clave)
+        if (!res.ok) {
+          if (res.status === 401) {
+            settingsPage()
+            return
+          }
+          msg.textContent = res.message
+          return
+        }
+        accountPanel = 'none'
+        authTab = 'login'
+        accountNotice = 'Tu cuenta fue eliminada. Ahora usas el progreso de este dispositivo.'
+        settingsPage()
+        document.getElementById('tu-cuenta')?.focus()
+      } finally {
+        delBusy = false
+        if (document.body.contains(submitBtn)) submitBtn.disabled = false
+      }
+    }
+  }
 
   $('copy').onclick = async () => {
     const text = JSON.stringify(store.progress)
@@ -1019,7 +1365,8 @@ function settingsPage(focusAccount = false) {
   }
   if (focusAccount) {
     document.getElementById('tu-cuenta')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-    document.getElementById(session ? 'sync-now' : 'login-user')?.focus({ preventScroll: true })
+    const focusId = session ? 'sync-now' : authTab === 'register' ? 'reg-user' : 'login-user'
+    document.getElementById(focusId)?.focus({ preventScroll: true })
   }
 }
 
@@ -1087,7 +1434,7 @@ initSyncBindings(
     }
     const hash = location.hash.slice(1)
     if (hash === 'ajustes' || hash === 'cuenta') {
-      const loginActive = document.activeElement?.closest('#login-form')
+      const loginActive = document.activeElement?.closest('#login-form, #register-form, #change-pass-form, #delete-account-form')
       if (!loginActive) {
         const snap = syncClient.snapshot()
         const authMsg = document.getElementById('auth-msg')
