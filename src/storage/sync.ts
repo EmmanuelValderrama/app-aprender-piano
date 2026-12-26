@@ -24,6 +24,7 @@ const DEBOUNCE_MS = 600
 const BACKOFF_MS = [2000, 5000, 15000, 30000, 60000]
 
 export const syncMetaKey = (usuario: string) => `piano-sync:${encodeURIComponent(usuario.trim().toLowerCase())}`
+export const ANON_MERGED_KEY = 'piano-progreso-anon-sumado'
 
 export type AuthSession = {
   token: string
@@ -116,6 +117,20 @@ function progressPayloadOnly(p: Progress): Progress {
 
 function sameProgress(a: Progress, b: Progress): boolean {
   return JSON.stringify(progressPayloadOnly(a)) === JSON.stringify(progressPayloadOnly(b))
+}
+
+function hasNewAnonProgress(anon: Progress, mergedSnapshot: Progress | null): boolean {
+  if (!hasProgressData(anon)) return false
+  if (!mergedSnapshot) return true
+  const hasContent = Object.keys(anon.scores).length > 0 || anon.days.length > 0
+  if (!hasContent) return false
+  for (const [id, score] of Object.entries(anon.scores)) {
+    const prev = mergedSnapshot.scores[id]
+    if (!prev || score.at > prev.at || score.accuracy > prev.accuracy) return true
+  }
+  const mergedDays = new Set(mergedSnapshot.days)
+  if (anon.days.some((d) => !mergedDays.has(d))) return true
+  return false
 }
 
 function readJson<T>(storage: StorageLike, key: string): T | null {
@@ -408,7 +423,9 @@ export class SyncClient {
       }
 
       const anon = readAnonymousProgress()
-      if (hasProgressData(anon)) {
+      const mergedRaw = readJson<unknown>(this.storage, ANON_MERGED_KEY)
+      const mergedSnapshot = mergedRaw ? cleanProgress(mergedRaw) : null
+      if (hasNewAnonProgress(anon, mergedSnapshot)) {
         this.pendingAnonMerge = { session, anon }
         this.emit()
         return { ok: true, session, needsAnonChoice: true, anonProgress: anon }
@@ -449,6 +466,10 @@ export class SyncClient {
     const baseLocal = mergeAnon && anon ? mergeProgress(existingAccount, anon) : existingAccount
     // Cambiamos el ámbito a la copia local propia de este usuario (el progreso sin cuenta queda intacto).
     switchProgressScope(session.usuario, baseLocal)
+
+    if (mergeAnon && anon && hasProgressData(anon)) {
+      writeJson(this.storage, ANON_MERGED_KEY, progressPayloadOnly(anon))
+    }
 
     const meta = this.readMeta(session.usuario)
     this.saveMeta(session.usuario, {

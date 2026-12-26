@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { mascotSvg, stickerSvg } from '../src/app/mascot'
 import { keyboardSvg, pianoMiniMapSvg } from '../src/app/ui'
@@ -5,7 +6,6 @@ import { hasSpanishVoice, speakSpanish, stopSpeech } from '../src/app/voice'
 import { earnedStickerIds, KID_LESSONS, KID_ROUTINE } from '../src/content/kids'
 import { LESSONS, LEVELS } from '../src/content/lessons'
 import { melody } from '../src/engine/song'
-import { KID_NOTE_COLORS_LIST, noteColorStyle } from '../src/render/note-colors'
 import { migrateSettings } from '../src/storage/store'
 
 describe('kidMode setting and migration', () => {
@@ -95,28 +95,53 @@ describe('kid-mode texts across all levels, units, and tests', () => {
   })
 })
 
-describe('stable colorblind-safe note colors', () => {
-  it('assigns 7 distinct stable colors to Do..Si across octaves without pure red', () => {
-    const naturals = [0, 2, 4, 5, 7, 9, 11]
-    const colors = naturals.map((pc) => noteColorStyle(60 + pc).fill)
-    expect(new Set(colors).size).toBe(7)
-    expect(KID_NOTE_COLORS_LIST.length).toBe(7)
-    for (const pc of naturals) {
-      expect(noteColorStyle(36 + pc).fill).toBe(noteColorStyle(60 + pc).fill)
-      expect(noteColorStyle(72 + pc).fill).toBe(noteColorStyle(60 + pc).fill)
+describe('two-color real-piano kid mode design', () => {
+  const OLD_SEVEN_COLORS = ['#e69f00', '#56b4e9', '#009e73', '#f0e442', '#0072b2', '#cc79a7']
+
+  it('keeps inactive keys white/black with large dark labels and colors only target keys in #9792e3 (R) and #61e786 (L)', () => {
+    const notes = melody('R C4 L E3')
+    const views = [
+      keyboardSvg(notes, 'do', { kidMode: true }),
+      keyboardSvg(notes, 'do', { kidMode: true, fullRange: [36, 96] }),
+    ]
+    for (const svg of views) {
+      const lower = svg.toLowerCase()
+      for (const old of OLD_SEVEN_COLORS) {
+        expect(lower).not.toContain(old)
+      }
+      // Teclas inactivas siguen siendo blancas y negras como un piano real.
+      expect(svg).toContain('fill="var(--white)"')
+      expect(svg).toContain('fill="var(--black)"')
+      // Solo las teclas activas se colorean con lila (D) y verde (I) y texto oscuro.
+      expect(lower).toContain('fill="#9792e3"')
+      expect(lower).toContain('fill="#61e786"')
+      expect(svg).toContain('rx="5" fill="#9792e3"')
+      expect(svg).toMatch(/rx="(?!5")[^"]+" fill="#61e786"/)
+      expect(svg).toContain('fill="#000807" font-weight="800"')
     }
-    expect(colors.map((c) => c.toLowerCase())).not.toContain('#b82545')
-    expect(colors.map((c) => c.toLowerCase())).not.toContain('#ff0000')
+    // También en teclas negras objetivo se usa solo el par de colores por mano.
+    const sharpKb = keyboardSvg(melody('R C#4 L F#3'), 'do', { kidMode: true })
+    expect(sharpKb.toLowerCase()).toContain('fill="#9792e3"')
+    expect(sharpKb.toLowerCase()).toContain('fill="#61e786"')
+    for (const old of OLD_SEVEN_COLORS) {
+      expect(sharpKb.toLowerCase()).not.toContain(old)
+    }
   })
 
-  it('styles sharps and flats coherently using their neighboring natural note color', () => {
-    const sharp = noteColorStyle(61, false) // Do#
-    const flat = noteColorStyle(61, true) // Reb
-    expect(sharp.accidental).toBe(true)
-    expect(flat.accidental).toBe(true)
-    expect(sharp.baseFill).toBe(noteColorStyle(60).fill)
-    expect(flat.baseFill).toBe(noteColorStyle(62).fill)
-    expect(sharp.fill).toBe(flat.fill)
+  it('restores mini-map to normal look and marks kid-mode played notes with ✓ in Stage without changing normal mode', () => {
+    const normalMap = pianoMiniMapSvg([48, 72], 61, 'do', false, false)
+    const kidMap = pianoMiniMapSvg([48, 72], 61, 'do', false, true)
+    expect(kidMap).toBe(normalMap)
+    expect(kidMap).not.toContain('is-kid')
+    expect(kidMap).toContain('Do central')
+
+    const stageSrc = readFileSync(new URL('../src/render/stage.ts', import.meta.url), 'utf8')
+    expect(stageSrc).not.toContain('note-colors')
+    expect(stageSrc).not.toContain('noteColorStyle')
+    expect(stageSrc).toContain('const handFill = isLeft ? c.ok : c.right')
+    expect(stageSrc).toContain("state === 'played' && kid")
+    expect(stageSrc).toContain("ctx.fillText('✓'")
+    expect(stageSrc).toContain('ctx.fillStyle = isLeft ? c.left : c.right')
   })
 })
 
@@ -157,17 +182,17 @@ describe('off mode unchanged and kid rendering helpers', () => {
     expect(normalMap).not.toContain('#E69F00')
   })
 
-  it('applies stable note colors and hand letters (D/I) when kidMode is true', () => {
+  it('applies two-color hand highlights and hand letters (D/I) when kidMode is true while keeping mini-map normal', () => {
     const notes = melody('R C4 L E3')
     const kidKb = keyboardSvg(notes, 'do', { kidMode: true })
     expect(kidKb).toContain('is-kid')
-    expect(kidKb).toContain(noteColorStyle(60).fill)
+    expect(kidKb).toContain('#9792e3')
+    expect(kidKb).toContain('#61e786')
     expect(kidKb).toContain('>D</text>')
     expect(kidKb).toContain('>I</text>')
 
     const kidMap = pianoMiniMapSvg([48, 72], 61, 'do', false, true)
-    expect(kidMap).toContain('is-kid')
-    expect(kidMap).toContain(noteColorStyle(60).fill)
+    expect(kidMap).not.toContain('is-kid')
     expect(kidMap).toContain('Do central')
   })
 
@@ -184,7 +209,7 @@ describe('off mode unchanged and kid rendering helpers', () => {
     expect(() => stopSpeech()).not.toThrow()
   })
 
-  it('uses a fixed light background with sufficient contrast (not var(--bg)) for kid-mode white-key markers', () => {
+  it('uses high-contrast hand colors (not var(--bg)) for kid-mode white-key markers', () => {
     const luminance = (hex: string) => {
       const clean = hex.replace('#', '')
       const channels = [0, 2, 4].map((i) => {
@@ -206,15 +231,20 @@ describe('off mode unchanged and kid rendering helpers', () => {
     ]
     for (const svg of views) {
       expect(svg).not.toContain('var(--bg)')
-      const match = svg.match(/<rect[^>]*stroke="#000807"[^>]*stroke-width="2\.2"[^>]*\/>\s*<text[^>]*fill="(#[0-9a-fA-F]{6})"/)
-      expect(match).not.toBeNull()
-      const fillMatch = match![0].match(/fill="(#[0-9a-fA-F]{6})"/)
-      expect(fillMatch).not.toBeNull()
-      const bg = fillMatch![1].toLowerCase()
-      const fg = match![1].toLowerCase()
-      expect(bg).toBe('#fbf9ff')
-      expect(fg).toBe('#000807')
-      expect(contrast(bg, fg)).toBeGreaterThanOrEqual(4.5)
+      const matches = [...svg.matchAll(/<rect[^>]*stroke="#000807"[^>]*stroke-width="2\.2"[^>]*\/>\s*<text[^>]*fill="(#[0-9a-fA-F]{6})"/g)]
+      expect(matches.length).toBeGreaterThanOrEqual(2)
+      const bgs = new Set<string>()
+      for (const match of matches) {
+        const fillMatch = match[0].match(/fill="(#[0-9a-fA-F]{6})"/)
+        expect(fillMatch).not.toBeNull()
+        const bg = fillMatch![1].toLowerCase()
+        const fg = match[1].toLowerCase()
+        bgs.add(bg)
+        expect(fg).toBe('#000807')
+        expect(contrast(bg, fg)).toBeGreaterThanOrEqual(4.5)
+      }
+      expect(bgs.has('#9792e3')).toBe(true)
+      expect(bgs.has('#61e786')).toBe(true)
     }
 
     expect(pianoMiniMapSvg([48, 72], 61, 'do', false, true)).not.toContain('var(--bg)')

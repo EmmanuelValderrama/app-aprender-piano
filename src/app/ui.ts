@@ -9,7 +9,6 @@ import {
   type PianoSize,
   visibleZoneInPiano,
 } from '../render/keys'
-import { noteColorStyle } from '../render/note-colors'
 
 export const escapeHtml = (text: string) =>
   text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
@@ -125,15 +124,6 @@ export function pianoMiniMapSvg(
       .map((k) => {
         const inZone = zone ? k.midi >= zone[0] && k.midi <= zone[1] : false
         const h = black ? keyH * 0.62 : keyH
-        if (kidMode) {
-          const nc = noteColorStyle(k.midi)
-          const op = inZone ? 1 : 0.45
-          if (black) {
-            return `<rect x="${k.x}" y="${topPad}" width="${Math.max(1.2, k.width)}" height="${h}" fill="${nc.fill}" opacity="${op}"/>
-                    <rect x="${k.x + 0.5}" y="${topPad + h - 4}" width="${Math.max(1, k.width - 1)}" height="3" fill="${nc.baseFill}" opacity="${op}"/>`
-          }
-          return `<rect x="${k.x}" y="${topPad}" width="${Math.max(1.2, k.width)}" height="${h}" fill="${nc.fill}" opacity="${op}" stroke="var(--ink)" stroke-width="0.7"/>`
-        }
         const fill = black
           ? inZone
             ? 'var(--black)'
@@ -154,7 +144,7 @@ export function pianoMiniMapSvg(
         const triY = topPad - 2
         const triSize = compact ? 5 : 6.5
         const textAnchor = cx < 60 ? 'start' : cx > width - 60 ? 'end' : 'middle'
-        return `${kidMode ? '' : `<rect x="${middleC.x + 0.4}" y="${topPad}" width="${Math.max(2, middleC.width - 0.8)}" height="${keyH}" fill="var(--right)" opacity="0.55"/>`}
+        return `<rect x="${middleC.x + 0.4}" y="${topPad}" width="${Math.max(2, middleC.width - 0.8)}" height="${keyH}" fill="var(--right)" opacity="0.55"/>
                 <polygon class="minimap-c-shape" points="${cx},${triY} ${cx - triSize},${triY - triSize * 1.1} ${cx + triSize},${triY - triSize * 1.1}" fill="var(--ink)"/>
                 <text class="minimap-c-label" x="${cx}" y="${compact ? 7.5 : 11}" text-anchor="${textAnchor}" font-size="${compact ? 9.5 : 12}" font-weight="800">${labelText}</text>`
       })()
@@ -166,7 +156,8 @@ export function pianoMiniMapSvg(
     : 'La zona mostrada queda fuera del rango del piano.'
   const aria = `Mapa de tu piano completo de ${pianoSize} teclas (de ${fullName(pianoLow)} a ${fullName(pianoHigh)}). ${zoneDesc} Do central marcado en el ${cGroup}.º grupo de dos teclas negras.`
 
-  return `<svg class="minimap-svg ${compact ? 'is-compact' : ''} ${kidMode ? 'is-kid' : ''}" viewBox="0 0 ${width} ${totalH}" role="img" aria-label="${escapeHtml(aria)}">
+  void kidMode
+  return `<svg class="minimap-svg ${compact ? 'is-compact' : ''}" viewBox="0 0 ${width} ${totalH}" role="img" aria-label="${escapeHtml(aria)}">
     <rect x="0" y="${topPad - 2}" width="${width}" height="${keyH + 4}" rx="4" fill="var(--black)"/>
     ${drawKeys(false)}
     ${drawKeys(true)}
@@ -211,22 +202,19 @@ export function keyboardSvg(
         const radius = Math.min(k.width * 0.44, 22)
         const isMidC = Boolean(options.fullRange) && k.midi === 60
         if (kidMode) {
-          const nc = noteColorStyle(k.midi, note?.flat)
-          const keyFill = nc.fill
-          const accentStrip = black
-            ? `<rect x="${k.x + 2.5}" y="${height - 16}" width="${Math.max(1.5, k.width - 5)}" height="9" rx="2" fill="${nc.baseFill}"/>`
-            : ''
+          const handFill = note ? (note.hand === 'L' ? '#61e786' : '#9792e3') : null
+          const keyFill = handFill ?? (black ? 'var(--black)' : 'var(--white)')
           const baseName =
             !black && !note && k.width >= 18
-              ? `<text x="${middle}" y="${height - 14}" text-anchor="middle" fill="${nc.ink}" font-weight="800" font-size="${Math.max(9, Math.min(13, k.width * 0.3))}">${label(k.midi, naming)}</text>`
+              ? `<text x="${middle}" y="${height - 14}" text-anchor="middle" fill="#000807" font-weight="800" font-size="${Math.max(10, Math.min(15, k.width * 0.34))}">${label(k.midi, naming)}</text>`
               : ''
           const handLetter = note?.hand === 'L' ? 'I' : 'D'
-          const marker = note
-            ? `<rect x="${middle - radius}" y="${height - 14 - radius * 2}" width="${radius * 2}" height="${radius * 2}" rx="${note.hand === 'R' ? 5 : radius}" fill="${black ? nc.baseFill : '#fbf9ff'}" stroke="#000807" stroke-width="2.2"/>
+          const marker = note && handFill
+            ? `<rect x="${middle - radius}" y="${height - 14 - radius * 2}" width="${radius * 2}" height="${radius * 2}" rx="${note.hand === 'R' ? 5 : radius}" fill="${handFill}" stroke="#000807" stroke-width="2.2"/>
                <text x="${middle}" y="${height - 14 - radius + (radius >= 16 ? 1 : 5)}" text-anchor="middle" fill="#000807" font-weight="800" font-size="${Math.max(9.5, Math.min(15, radius * 0.78))}">${label(k.midi, naming, note.flat)}</text>
                ${radius >= 14 ? `<text x="${middle}" y="${height - 14 - radius + Math.min(15, radius * 0.72)}" text-anchor="middle" fill="#000807" font-weight="800" font-size="${Math.max(8, Math.min(11, radius * 0.5))}">${handLetter}</text>` : ''}`
             : baseName
-          return `<rect x="${k.x + 1}" y="0" width="${Math.max(1.5, k.width - 2)}" height="${height}" rx="${options.fullRange ? 3 : 5}" fill="${keyFill}" stroke="var(--black)" stroke-width="${options.fullRange ? 1.5 : 2}"/>${accentStrip}${marker}`
+          return `<rect x="${k.x + 1}" y="0" width="${Math.max(1.5, k.width - 2)}" height="${height}" rx="${options.fullRange ? 3 : 5}" fill="${keyFill}" stroke="var(--black)" stroke-width="${options.fullRange ? 1.5 : 2}"/>${marker}`
         }
         const midCTag =
           isMidC && !note

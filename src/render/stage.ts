@@ -1,7 +1,6 @@
 import type { SongNote } from '../engine/song'
 import { label, type Naming } from '../input/notes'
 import { type KeyRect, keyRange, keyRects } from './keys'
-import { noteColorStyle } from './note-colors'
 
 export type NoteState = 'played' | 'missed' | undefined
 export type Scene = {
@@ -16,7 +15,7 @@ export type Scene = {
   showKeyboard: boolean
   hints: ReadonlyMap<number, string>
   pulse: number
-  /** Modo niño: colores estables por nota, letras de mano y sin rojo para errores. */
+  /** Modo niño: piano real blanco/negro, dos colores por mano (lila D / verde I) y ✓ en aciertos. */
   kidMode?: boolean
 }
 
@@ -153,41 +152,49 @@ export class Stage {
     const wide = key.black ? Math.max(width, 30) : width
     const x = key.x + key.width / 2 - wide / 2
     const y = bottom - height
-    const nc = kid ? noteColorStyle(note.midi, note.flat) : null
+    const isLeft = note.hand === 'L'
+    const handFill = isLeft ? c.ok : c.right
     ctx.globalAlpha = state ? 0.35 : 1
     ctx.beginPath()
     // La mano se distingue por forma (rectángulo = D, redondeada = I) y en Modo niño también por letra.
     ctx.roundRect(x, y, wide, height, note.hand === 'R' ? 5 : Math.min(wide, height) / 2)
-    ctx.fillStyle = state === 'played' ? c.ok : nc ? nc.fill : note.hand === 'R' ? c.right : c.left
+    ctx.fillStyle = state === 'played' ? c.ok : kid ? handFill : note.hand === 'R' ? c.right : c.left
     ctx.fill()
-    if (kid && nc?.accidental && !state) {
-      ctx.fillStyle = nc.baseFill
-      ctx.fillRect(x + 4, bottom - 10, wide - 8, 5)
-    }
     if (!state && scene.target.has(note.midi) && note.beat - scene.beat < 0.6) {
       ctx.lineWidth = 3.5
       ctx.strokeStyle = c.ink
       ctx.stroke()
-    } else if (kid && nc && !state) {
-      ctx.lineWidth = nc.accidental ? 2.5 : 2
-      ctx.strokeStyle = nc.accidental ? nc.baseFill : nc.stroke
+    } else if (kid && !state) {
+      ctx.lineWidth = 2
+      ctx.strokeStyle = c.black
       ctx.stroke()
     }
-    ctx.fillStyle = state === 'played' ? c['ok-ink'] : nc ? nc.ink : note.hand === 'R' ? c['right-ink'] : c['left-ink']
+    ctx.fillStyle = state === 'played' ? c['ok-ink'] : kid ? c.black : note.hand === 'R' ? c['right-ink'] : c['left-ink']
     ctx.textAlign = 'center'
     ctx.textBaseline = 'middle'
     const middle = x + wide / 2
     const size = Math.max(13, Math.min(wide * 0.42, 24))
-    const name = state === 'missed' ? (kid ? '·' : '✕') : label(note.midi, scene.naming, note.flat)
+    const name =
+      state === 'missed'
+        ? kid
+          ? '·'
+          : '✕'
+        : state === 'played' && kid
+          ? '✓'
+          : label(note.midi, scene.naming, note.flat)
     ctx.font = `800 ${size}px Lexend, sans-serif`
-    if (note.finger && height > size * 2.6) {
+    if (state === 'played' && kid && height > size * 2.2) {
+      ctx.fillText(label(note.midi, scene.naming, note.flat), middle, bottom - 6 - size * 1.4)
+      ctx.font = `800 ${Math.max(12, size * 0.72)}px Lexend, sans-serif`
+      ctx.fillText('✓', middle, bottom - 6 - size * 0.45)
+    } else if (note.finger && height > size * 2.6) {
       ctx.fillText(name, middle, bottom - 6 - size * 1.75)
       ctx.font = `600 ${Math.max(12, size * 0.68)}px Lexend, sans-serif`
-      ctx.fillText(kid ? `${note.finger}·${note.hand === 'L' ? 'I' : 'D'}` : String(note.finger), middle, bottom - 6 - size * 0.6)
+      ctx.fillText(kid ? `${note.finger}·${isLeft ? 'I' : 'D'}` : String(note.finger), middle, bottom - 6 - size * 0.6)
     } else if (kid && height > size * 2.2) {
       ctx.fillText(name, middle, bottom - 6 - size * 1.4)
       ctx.font = `800 ${Math.max(11, size * 0.56)}px Lexend, sans-serif`
-      ctx.fillText(note.hand === 'L' ? 'I' : 'D', middle, bottom - 6 - size * 0.45)
+      ctx.fillText(isLeft ? 'I' : 'D', middle, bottom - 6 - size * 0.45)
     } else {
       ctx.fillText(name, middle, bottom - Math.min(height / 2, size) - 2)
     }
@@ -206,7 +213,8 @@ export class Stage {
         const pressed = scene.pressed.get(key.midi)
         const target = scene.target.has(key.midi)
         const activeNote = scene.notes.find((n) => n.midi === key.midi && !scene.stateOf(n))
-        const nc = kid ? noteColorStyle(key.midi, activeNote?.flat) : null
+        const isLeft = activeNote?.hand === 'L'
+        const targetFill = isLeft ? c.ok : c.right
         ctx.beginPath()
         ctx.roundRect(key.x + (key.black ? 0 : 1), top, key.width - (key.black ? 0 : 2), h, [0, 0, 6, 6])
         const wrongFill = kid ? c.left : c.wrong
@@ -217,19 +225,16 @@ export class Stage {
               ? wrongFill
               : pressed
                 ? c.edge
-                : nc
-                  ? nc.fill
+                : kid && target
+                  ? targetFill
                   : key.black
                     ? c.black
                     : c.white
         ctx.fill()
-        if (kid && nc?.accidental && !pressed) {
-          ctx.fillStyle = nc.baseFill
-          ctx.fillRect(key.x + 2, top + h - 14, Math.max(2, key.width - 4), 7)
-        } else if (key.black && !pressed) {
+        if (key.black && !pressed && !(kid && target)) {
           ctx.fillStyle = 'rgba(251,249,255,.16)'
           ctx.fillRect(key.x + 3, top, 2, h - 9)
-        } else if (!pressed && !kid) {
+        } else if (!key.black && !pressed && !(kid && target)) {
           ctx.fillStyle = c.edge
           ctx.fillRect(key.x + 1, top + h - 7, key.width - 2, 4)
         }
@@ -241,13 +246,12 @@ export class Stage {
           ctx.font = `800 ${Math.min(26, key.width * 0.55)}px Lexend, sans-serif`
           ctx.fillText(pressed === 'ok' ? '✓' : kid ? '↺' : '✕', middle, top + h * 0.45)
         } else if (target) {
-          const isLeft = activeNote?.hand === 'L'
           const radius = Math.min(key.width * 0.34, h * 0.12, 16)
           const cy = top + (key.black ? h * 0.66 : Math.min(h * 0.68, h - 34 - radius))
           ctx.beginPath()
           if (kid) {
             ctx.roundRect(middle - radius, cy - radius, radius * 2, radius * 2, isLeft ? radius : 5)
-            ctx.fillStyle = key.black ? (nc?.baseFill ?? c.white) : c.white
+            ctx.fillStyle = targetFill
             ctx.fill()
             ctx.lineWidth = 2.4
             ctx.strokeStyle = c.black
@@ -261,17 +265,10 @@ export class Stage {
             ctx.fill()
           }
         }
-        if (key.black) {
-          if (kid && key.width >= 24 && !pressed) {
-            ctx.fillStyle = c.white
-            ctx.font = `800 ${Math.max(9.5, Math.min(12, key.width * 0.32))}px Lexend, sans-serif`
-            ctx.fillText(label(key.midi, scene.naming, activeNote?.flat), middle, top + h - 22)
-          }
-          continue
-        }
-        const text = pressed === 'ok' ? c['ok-ink'] : pressed === 'wrong' ? c.white : nc ? nc.ink : c.black
+        if (key.black) continue
+        const text = pressed === 'ok' ? c['ok-ink'] : pressed === 'wrong' ? c.white : c.black
         ctx.fillStyle = text
-        ctx.font = `${kid ? 800 : 400} ${Math.max(11, Math.min(16, key.width * 0.34))}px Lexend, sans-serif`
+        ctx.font = `${kid ? 800 : 400} ${kid ? Math.max(12, Math.min(18, key.width * 0.4)) : Math.max(11, Math.min(16, key.width * 0.34))}px Lexend, sans-serif`
         ctx.fillText(label(key.midi, scene.naming), middle, top + h - 20)
       }
     }

@@ -292,6 +292,64 @@ describe('optional API sync client', () => {
     expect(mem.getItem(progressKeyForUser('luis'))).not.toContain('"u2-1"')
   })
 
+  it('does not re-offer already merged anonymous progress to the same or another account until new anonymous progress is added', async () => {
+    store.switchProgressScope(null, { scores: { 'u1-1': { accuracy: 77, at: 10 } }, days: ['2026-12-24'], resetAt: 0 })
+
+    const futureExp = new Date(Date.now() + 3600_000).toISOString()
+    const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
+      const url = String(input)
+      if (url.endsWith('/auth/login')) {
+        const body = JSON.parse(String(init?.body))
+        return jsonResponse(200, {
+          token: `tok-${body.usuario}`,
+          tipo: 'bearer',
+          expira: futureExp,
+          usuario: { usuario: body.usuario, nombre: body.usuario.toUpperCase() },
+        })
+      }
+      if (url.endsWith('/yo')) return jsonResponse(200, { usuario: 'a', nombre: 'A' })
+      if (url.endsWith('/piano/progreso') && init?.method === 'PUT') {
+        const body = JSON.parse(String(init.body))
+        return jsonResponse(200, { datos: body.datos, version: body.version + 1, actualizado: 'now' })
+      }
+      return jsonResponse(200, { datos: null, version: 0, actualizado: null })
+    })
+
+    const client = new SyncClient({ fetchImpl: fetchMock, storage: mem })
+
+    // Primera cuenta suma el progreso sin cuenta.
+    const first = await client.login('ana', 'pw')
+    expect(first.ok && first.needsAnonChoice).toBe(true)
+    await client.resolveAnonProgress(true)
+    expect(store.progress.scores['u1-1']?.accuracy).toBe(77)
+    // El progreso sin cuenta NO se borra del dispositivo.
+    expect(store.readAnonymousProgress().scores['u1-1']?.accuracy).toBe(77)
+
+    // Al volver a entrar con la misma cuenta, no vuelve a preguntar.
+    await client.logout(true)
+    const secondSame = await client.login('ana', 'pw')
+    expect(secondSame.ok && secondSame.needsAnonChoice).toBe(false)
+
+    // Al entrar otra cuenta distinta, tampoco se lo ofrece.
+    await client.logout(true)
+    const secondOther = await client.login('luis', 'pw')
+    expect(secondOther.ok && secondOther.needsAnonChoice).toBe(false)
+    expect(store.progress.scores['u1-1']).toBeUndefined()
+
+    // Si luego se juega sin cuenta y hay progreso nuevo, vuelve a preguntar.
+    await client.logout(true)
+    store.recordScore('u1-2', 88)
+    const withNewAnon = await client.login('luis', 'pw')
+    expect(withNewAnon.ok && withNewAnon.needsAnonChoice).toBe(true)
+    await client.resolveAnonProgress(true)
+    expect(store.progress.scores['u1-2']?.accuracy).toBe(88)
+
+    // Una vez sumado ese nuevo progreso, tampoco vuelve a preguntar.
+    await client.logout(true)
+    const afterNewMerge = await client.login('luis', 'pw')
+    expect(afterNewMerge.ok && afterNewMerge.needsAnonChoice).toBe(false)
+  })
+
   it('warns on logout when pending upload fails and syncs cleared progress resetAt', async () => {
     const futureExp = new Date(Date.now() + 3600_000).toISOString()
     mem.setItem(SESSION_KEY, JSON.stringify({ token: 'tok', expira: futureExp, usuario: 'ana', nombre: 'Ana' }))
