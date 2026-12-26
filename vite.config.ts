@@ -1,4 +1,3 @@
-import basicSsl from '@vitejs/plugin-basic-ssl'
 import { defineConfig, type Plugin } from 'vite'
 
 /** Mete el código y los estilos dentro del HTML: el artefacto es una sola página. */
@@ -36,9 +35,8 @@ export default defineConfig(({ mode }) =>
       }
     : {
         base: './',
-        // El micrófono solo funciona con HTTPS, también al abrir la página desde la
-        // tablet en la red local. El certificado es autofirmado: el navegador avisa.
-        plugins: [basicSsl()],
+        server: { host: '0.0.0.0', port: 3000, allowedHosts: true },
+        preview: { host: '0.0.0.0', port: 3000, allowedHosts: true },
         build: { rollupOptions: { input: ['index.html', 'prueba-microfono.html'] } },
       },
 )

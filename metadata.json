@@ -1,0 +1,5 @@
+{
+  "name": "Teclas",
+  "description": "App en español para aprender a tocar el piano desde cero. Muestra notas que caen sobre un teclado, escucha por micrófono, MIDI o teclado en pantalla y espera a que se toque la nota correcta. Tiene 10 lecciones, 5 canciones y modo ritmo.",
+  "requestFramePermissions": ["microphone"]
+}
