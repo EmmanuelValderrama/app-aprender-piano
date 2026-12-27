@@ -12,7 +12,17 @@ export type LiveInput = {
   expect?: (midis: Iterable<number>, options?: ExpectOptions) => void
   /** Marca una nota como acertada en el paso actual para evitar repeticiones. */
   markAccepted?: (midi: number) => void
+  /** Filtros de voz que el navegador dejó activos en el micrófono. */
+  micWarnings?: string[]
   close: () => void
+}
+
+function activeMicFilters(s: MediaTrackSettings): string[] {
+  const active: string[] = []
+  if (s.echoCancellation) active.push('cancelación de eco')
+  if (s.noiseSuppression) active.push('reducción de ruido')
+  if (s.autoGainControl) active.push('volumen automático')
+  return active
 }
 
 /** Segundos en el reloj de la página, común a todas las fuentes. */
@@ -62,6 +72,7 @@ async function openMic(
     level: () => level,
     expect: (midis, options) => detector?.setExpected(midis, options),
     markAccepted: (midi) => detector?.markAccepted(midi),
+    micWarnings: activeMicFilters(microphone.settings),
     close: () => {
       context.removeEventListener('statechange', watch)
       void microphone.stop()

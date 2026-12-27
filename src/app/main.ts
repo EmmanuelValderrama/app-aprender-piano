@@ -747,17 +747,19 @@ function calibration() {
         440,
         (note) => {
           if (note.type !== 'on' || closed) return
-          if (Math.abs(note.midi - 60) > 1) {
-            status.textContent = `Oí ${fullName(note.midi)}. Prueba con el Do central.`
+          if (note.midi !== 60) {
+            const extra = note.midi % 12 === 0 ? ' (otra octava)' : ''
+            status.textContent = `Oí ${fullName(note.midi)}${extra}. Prueba con el Do central.`
             return
           }
-          heard.push((note.midi - 60) * 100 + (note.cents ?? 0))
+          heard.push(note.cents ?? 0)
           if (heard.length < NEEDED) {
             status.textContent = `¡Te oigo! Tócalo ${NEEDED - heard.length === 1 ? 'una vez' : `${NEEDED - heard.length} veces`} más.`
             return
           }
           const cents = [...heard].sort((a, b) => a - b)[Math.floor(NEEDED / 2)]
-          saveSettings({ a4: Math.round(440 * 2 ** (cents / 1200) * 10) / 10, ready: true })
+          const nextA4 = Math.max(427, Math.min(453, Math.round(440 * 2 ** (cents / 1200) * 10) / 10))
+          saveSettings({ a4: nextA4, ready: true })
           stop()
           status.textContent =
             Math.abs(cents) < 10 ? 'Listo: tu piano está bien afinado.' : `Listo: la app se adaptó a tu piano (La = ${settings.a4} Hz).`
@@ -776,7 +778,10 @@ function calibration() {
       }
       input = opened
       level.hidden = false
-      status.textContent = `Toca el Do central ${NEEDED} veces, dejando que suene.`
+      const filterWarn = opened.micWarnings?.length
+        ? ` Aviso: tu navegador dejó activa la ${opened.micWarnings.join(', ')}, que puede deformar el sonido del piano.`
+        : ''
+      status.textContent = `Toca el Do central ${NEEDED} veces, dejando que suene.${filterWarn}`
       meter()
     } catch (error) {
       setMicActiveForVoice(false)
@@ -987,9 +992,16 @@ function settingsPage(focusAccount = false) {
         ['do', 'Do Re Mi'],
         ['c', 'C D E'],
       ])}
-      <label class="row"><span>Afinación del La, en Hz</span><input id="a4" type="number" inputmode="decimal" min="400" max="480" step="0.1" value="${settings.a4}"></label>
+      <label class="row"><span>Afinación del La, en Hz${
+        Math.abs(settings.a4 - 440) >= 8
+          ? `<small>Muy distinta de 440 Hz: puede hacer que las notas salgan corridas un semitono o más.</small>`
+          : ''
+      }</span><input id="a4" type="number" inputmode="decimal" min="400" max="480" step="0.1" value="${settings.a4}"></label>
       <label class="row"><span>Retraso del dispositivo, en milisegundos<small>Solo cuenta en el modo ritmo.</small></span><input id="latency" type="number" inputmode="numeric" min="0" max="400" step="10" value="${Math.round(settings.latency * 1000)}"></label>
-      <p><a class="button" href="#afinar">Calibrar con el micrófono</a></p>
+      <div class="actions">
+        <a class="button" href="#afinar">Calibrar con el micrófono</a>
+        ${settings.a4 !== 440 ? '<button type="button" id="reset-a4">Volver a 440 Hz</button>' : ''}
+      </div>
       ${accountSection}
       <h2>Tu progreso</h2>
       <p id="saved">${
@@ -1026,6 +1038,11 @@ function settingsPage(focusAccount = false) {
   }
   number('a4', 400, 480, (a4) => saveSettings({ a4 }))
   number('latency', 0, 400, (ms) => saveSettings({ latency: ms / 1000 }))
+  document.getElementById('reset-a4')?.addEventListener('click', () => {
+    saveSettings({ a4: 440 })
+    settingsPage()
+    document.getElementById('a4')?.focus()
+  })
 
   // ---- Eventos de cuenta ----
   app.querySelectorAll<HTMLButtonElement>('[data-toggle-pass]').forEach((btn) => {

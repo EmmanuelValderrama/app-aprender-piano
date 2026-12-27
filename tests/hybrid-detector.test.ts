@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { WaitSession } from '../src/engine/session'
 import { melody } from '../src/engine/song'
@@ -137,5 +138,95 @@ describe('HybridDetector', () => {
     // Al avanzar al siguiente paso de una sola nota, vuelve a single (pitchy)
     detector.setExpected([62], { stepSize: 1, resetStep: true })
     expect(detector.activeMode).toBe('single')
+  })
+
+  it('reconoce notas sueltas solapadas (60→64→67) sin alucinar subarmónicos graves', () => {
+    const score = melody('C4 E4 G4')
+    const session = new WaitSession(score)
+    const detector = new HybridDetector({
+      sampleRate: 48000,
+      onNote: (note) => {
+        if (note.type !== 'on') return
+        const verdict = session.play({ midi: note.midi, time: note.time, source: 'mic' })
+        if (verdict.kind === 'ok' && !session.done) {
+          detector.setExpected(
+            session.expected.map((n) => n.midi),
+            { stepSize: session.expected.length, resetStep: true },
+          )
+        }
+      },
+    })
+    detector.setExpected(
+      session.expected.map((n) => n.midi),
+      { stepSize: session.expected.length, resetStep: true },
+    )
+
+    const audio = render(
+      [
+        { midi: 60, at: 0.4, length: 2.0 },
+        { midi: 64, at: 1.0, length: 1.6 },
+        { midi: 67, at: 1.6, length: 1.2 },
+      ],
+      3.0,
+    )
+    feed(detector, audio)
+
+    expect(session.done).toBe(true)
+    expect(session.result().accuracy).toBe(100)
+    expect(session.result().hard.size).toBe(0)
+  })
+
+  it('reconoce notas sueltas solapadas (60→62→64→65) con 100 % de precisión', () => {
+    const score = melody('C4 D4 E4 F4')
+    const session = new WaitSession(score)
+    const detector = new HybridDetector({
+      sampleRate: 48000,
+      onNote: (note) => {
+        if (note.type !== 'on') return
+        const verdict = session.play({ midi: note.midi, time: note.time, source: 'mic' })
+        if (verdict.kind === 'ok' && !session.done) {
+          detector.setExpected(
+            session.expected.map((n) => n.midi),
+            { stepSize: session.expected.length, resetStep: true },
+          )
+        }
+      },
+    })
+    detector.setExpected(
+      session.expected.map((n) => n.midi),
+      { stepSize: session.expected.length, resetStep: true },
+    )
+
+    const audio = render(
+      [
+        { midi: 60, at: 0.4, length: 2.6 },
+        { midi: 62, at: 1.0, length: 2.2 },
+        { midi: 64, at: 1.6, length: 1.8 },
+        { midi: 65, at: 2.2, length: 1.4 },
+      ],
+      3.8,
+    )
+    feed(detector, audio)
+
+    expect(session.done).toBe(true)
+    expect(session.result().accuracy).toBe(100)
+    expect(session.result().hard.size).toBe(0)
+  })
+
+  it('sigue avisando si en modo de una nota se toca una tecla equivocada real', () => {
+    const notes: DetectedNote[] = []
+    const detector = new HybridDetector({ sampleRate: 48000, onNote: (n) => notes.push(n) })
+    detector.setExpected([60], { stepSize: 1, resetStep: true })
+
+    feed(detector, render([{ midi: 62, at: 0.5, length: 0.8 }], 2.0))
+    const ons = notes.filter((n) => n.type === 'on')
+    expect(ons.map((n) => n.midi)).toEqual([62])
+  })
+
+  it('la calibración exige Do central exacto, acota La (427–453 Hz) y ofrece volver a 440 Hz', () => {
+    const main = readFileSync('src/app/main.ts', 'utf8')
+    expect(main).toContain('if (note.midi !== 60)')
+    expect(main).toContain('Math.max(427, Math.min(453,')
+    expect(main).toContain('id="reset-a4"')
   })
 })

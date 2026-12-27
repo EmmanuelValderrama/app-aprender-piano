@@ -262,7 +262,8 @@ export function mountPractice(root: HTMLElement, { id, title, exercises, exitHas
         text = `¡Casi! Prueba otra vez: ${name(verdict.note)} está ${where}`
       } else {
         const where = same ? (right ? 'pero más agudo' : 'pero más grave') : right ? 'más a la derecha' : 'más a la izquierda'
-        text = `✕ Sonó ${label(verdict.midi, settings.naming)}. ${name(verdict.note)} está ${where}`
+        const heardText = `${label(verdict.midi, settings.naming)}${octave(verdict.midi)}`
+        text = `✕ Sonó ${heardText}. ${name(verdict.note)} está ${where}`
         if (same) text = `✕ Es ${name(verdict.note)}, ${where}`
       }
     } else if (verdict?.kind === 'hint' && verdict.note) {
@@ -432,6 +433,16 @@ export function mountPractice(root: HTMLElement, { id, title, exercises, exitHas
         ${
           hasFourNoteChord
             ? `<p class="mic-note">Con 4 notas a la vez el micrófono es menos fiable (72–76 % en pruebas)${midiSupported() ? ': si puedes, usa MIDI' : ''}.</p>`
+            : ''
+        }
+        ${
+          settings.source === 'mic' && Math.abs(settings.a4 - 440) >= 8
+            ? `<p class="mic-note">La afinación está en La = ${settings.a4} Hz (normal: 440 Hz). Si reconoce notas corridas, revísala en <a href="#ajustes">Ajustes</a>.</p>`
+            : ''
+        }
+        ${
+          settings.source === 'mic' && input?.micWarnings?.length
+            ? `<p class="mic-note">Tu navegador dejó activa la ${escapeHtml(input.micWarnings.join(', '))} en el micrófono, lo que puede dificultar el reconocimiento del piano.</p>`
             : ''
         }
         ${outOfRangeNotice(song.notes.map((n) => n.midi), settings.pianoSize, settings.naming)}

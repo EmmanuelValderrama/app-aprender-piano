@@ -30,6 +30,7 @@ export type ExpectOptions = {
 }
 
 const SWITCH_COOLDOWN_SECONDS = 0.25
+const WRONG_NOTE_HOLD_SECONDS = 0.1
 
 /**
  * Detector híbrido para micrófono:
@@ -51,6 +52,8 @@ export class HybridDetector {
   private recentEmit = new Map<number, number>()
   private emittedInPolyStep = new Set<number>()
   private acceptedInStep = new Set<number>()
+  private expectedSet = new Set<number>()
+  private pendingWrong: { note: DetectedNote; flushAt: number } | null = null
 
   constructor({ sampleRate, a4 = 440, onNote, onFrame }: Options) {
     this.sampleRate = sampleRate
@@ -87,13 +90,16 @@ export class HybridDetector {
     if (options.resetStep) {
       this.emittedInPolyStep.clear()
       this.acceptedInStep.clear()
+      this.pendingWrong = null
     }
 
+    this.expectedSet = new Set(list)
     this.poly.expect(list)
 
     if (nextMode !== this.mode) {
       this.mode = nextMode
       this.lastSwitchTime = this.lastAudioTime
+      this.pendingWrong = null
     }
   }
 
@@ -113,24 +119,56 @@ export class HybridDetector {
     // 2. Alimentar siempre el detector polifónico (mantiene el espectro previo de resonancia).
     const scaledTime = blockStartTime * this.a4Scale
     const found = this.poly.push(samples, scaledTime)
-    if (this.mode !== 'poly' || !found.length) return
 
-    for (const note of found) {
-      const time = note.time / this.a4Scale
-      if (this.shouldSuppress(note.midi, time)) continue
-      if (this.emittedInPolyStep.has(note.midi) || this.acceptedInStep.has(note.midi)) continue
-      this.emittedInPolyStep.add(note.midi)
-      this.recentEmit.set(note.midi, this.lastAudioTime)
-      this.onNote({
-        type: 'on',
-        midi: note.midi,
-        time,
-        detectedAt: this.lastAudioTime,
-        velocity: note.velocity,
-        confidence: note.confidence,
-        cents: 0,
-        source: 'mic',
-      })
+    if (this.mode === 'poly') {
+      for (const note of found) {
+        const time = note.time / this.a4Scale
+        if (this.shouldSuppress(note.midi, time)) continue
+        if (this.emittedInPolyStep.has(note.midi) || this.acceptedInStep.has(note.midi)) continue
+        this.emittedInPolyStep.add(note.midi)
+        this.recentEmit.set(note.midi, this.lastAudioTime)
+        this.onNote({
+          type: 'on',
+          midi: note.midi,
+          time,
+          detectedAt: this.lastAudioTime,
+          velocity: note.velocity,
+          confidence: note.confidence,
+          cents: 0,
+          source: 'mic',
+        })
+      }
+      return
+    }
+
+    // En modo single con notas solapadas o pedal, pitchy puede oír un subarmónico
+    // fantasma (p. ej. Do2 al sonar Do4+Mi4). Si PitchListener confirma la nota
+    // esperada restando la resonancia previa, la usamos y descartamos el fallo.
+    if (this.expectedSet.size > 0 && found.length > 0) {
+      for (const note of found) {
+        if (!this.expectedSet.has(note.midi)) continue
+        const time = note.time / this.a4Scale
+        if (this.shouldSuppress(note.midi, time)) continue
+        this.pendingWrong = null
+        this.recentEmit.set(note.midi, this.lastAudioTime)
+        this.onNote({
+          type: 'on',
+          midi: note.midi,
+          time,
+          detectedAt: this.lastAudioTime,
+          velocity: note.velocity,
+          confidence: note.confidence,
+          cents: 0,
+          source: 'mic',
+        })
+      }
+    }
+
+    if (this.pendingWrong && this.lastAudioTime >= this.pendingWrong.flushAt) {
+      const pending = this.pendingWrong.note
+      this.pendingWrong = null
+      this.recentEmit.set(pending.midi, this.lastAudioTime)
+      this.onNote(pending)
     }
   }
 
@@ -138,6 +176,11 @@ export class HybridDetector {
     if (this.mode !== 'single') return
     if (note.type === 'on') {
       if (this.shouldSuppress(note.midi, note.time)) return
+      if (this.expectedSet.size > 0 && !this.expectedSet.has(note.midi)) {
+        this.pendingWrong = { note, flushAt: this.lastAudioTime + WRONG_NOTE_HOLD_SECONDS }
+        return
+      }
+      this.pendingWrong = null
       this.recentEmit.set(note.midi, this.lastAudioTime)
     }
     this.onNote(note)
